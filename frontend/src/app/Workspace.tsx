@@ -22,6 +22,7 @@ import {
 import { AuthScreen, type AuthIntent, type AuthMode } from './Auth'
 
 const School = lazy(() => import('../features/classroom/School'))
+const StudentOverview = lazy(() => import('../features/tutor/StudentOverview'))
 const Tutor = lazy(() => import('../features/tutor/Tutor'))
 const HistoryPage = lazy(() => import('../features/tutor/History'))
 const client = new QueryClient({
@@ -189,6 +190,8 @@ function WorkspaceShell() {
             <Failure error={exit.error} />
           </div>
         </div>
+      ) : path === '/student' ? (
+        <StudentOverview account={user} />
       ) : path === '/practice' ? (
         <Tutor />
       ) : path === '/history' ? (

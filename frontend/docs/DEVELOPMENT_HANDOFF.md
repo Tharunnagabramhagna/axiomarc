@@ -96,6 +96,17 @@ Run on a real Android device (Chrome) against `vite --mode fixtures` or a connec
 - Refined first-login language onboarding card in `src/app/Workspace.tsx`.
 - Verified `14 / 14` Playwright tests (including axe-core scans across `/get-started`, `/student/sign-in`, `/student/sign-up`) and clean production build.
 
+## Phase 7 · Next-Generation Student Learning Experience
+
+- Built dedicated `StudentOverview` (`src/features/tutor/StudentOverview.tsx`) on `/student` with personalized greeting, `Start practice` and `Join class` actions, `Continue learning` recent saved work (real `study.history` queries, zero fabricated streaks/analytics), `Class assignments` quick launch, and privacy guidance.
+- Redesigned `Tutor` (`src/features/tutor/Tutor.tsx` + `tutor.css`) into a focused composer workspace (`tutor-canvas`) with:
+  - Clear empty-state prompt (replaced equation-like placeholder with descriptive instruction).
+  - Compact math symbol toolbar (`²`, `³`, `√`, `±`, `−`, `×`, `÷`, `=`, `≠`, `≤`, `≥`, `π`, `θ`, `(`, `)`) inserting at cursor position while preserving input focus.
+  - Explicit inline explanation whenever `Check steps` is disabled (unconfirmed problem or blank step lines).
+  - Calm locked-answer explanation note reinforcing the backend-authoritative Socratic policy.
+- Enhanced `History` (`src/features/tutor/History.tsx`) with separated `Private practice` / `Assignments` tabs, problem search filter, `EmptyState` views, and status badges.
+- Added Phase 7 regression test in `tests/tutor.spec.ts` (`15 / 15` Playwright tests passing).
+
 ## Outstanding backend blockers / next action
 
 - Live FastAPI backend on port `8000` is unavailable; production sign-in remains intentionally disabled and fixture routes are stripped from `dist/`.

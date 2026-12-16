@@ -93,9 +93,11 @@ test('teacher to student assignment lifecycle and history boundaries', async ({
   await expect(student.locator('main').getByText('5x = 20')).toBeVisible()
   await expect(student.locator('main').getByText('Submitted')).toHaveCount(0)
   await button(student, 'Assignments').click()
-  await expect(student.locator('main').getByText('Submitted')).toBeVisible()
+  await expect(
+    student.locator('main').getByText('Submitted', { exact: true }),
+  ).toBeVisible()
   await expect(student.locator('main').getByText('5x = 20')).toHaveCount(0)
-  await student.locator('main').getByText('Submitted').click()
+  await student.locator('main').getByText('Submitted', { exact: true }).click()
   await expect(student.locator('.working input')).not.toBeEditable()
   await capture(student, 'mobile-submitted')
   await student.close()

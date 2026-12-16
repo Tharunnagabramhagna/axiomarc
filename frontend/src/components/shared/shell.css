@@ -275,8 +275,7 @@
   justify-content: space-between;
   gap: 12px;
   padding-inline: clamp(16px, 3vw, 32px);
-  background: color-mix(in srgb, var(--canvas) 86%, transparent);
-  backdrop-filter: blur(10px);
+  background: var(--canvas);
   border-bottom: 1px solid var(--border);
 }
 .topbar-left {

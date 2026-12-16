@@ -145,3 +145,35 @@ test('editing during in-flight save preserves version sync without conflict', as
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
+test('phase 7 symbol toolbar insertion, student overview, and history filter', async ({
+  page,
+}) => {
+  await expect(
+    page.getByText(/Confirm your problem statement first/),
+  ).toBeVisible()
+  const line1 = page.getByLabel('Line 1', { exact: true })
+  await line1.fill('x + 3 = 0')
+  await line1.focus()
+  await page.evaluate(() => {
+    const input = document.querySelector<HTMLInputElement>('.working input')!
+    input.setSelectionRange(1, 1)
+  })
+  await page.getByRole('button', { name: 'Insert ²' }).click()
+  await expect(line1).toHaveValue('x² + 3 = 0')
+  await capture(page, 'phase7-tutor-workspace')
+
+  await page.getByLabel('Type or paste your problem').fill('x² + 3 = 0')
+  await button(page, 'Confirm problem').click()
+  await button(page, 'Save').click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+
+  await page.getByRole('link', { name: 'Overview' }).click()
+  await expect(page.getByText('Continue learning')).toBeVisible()
+  await expect(page.locator('main').getByText('x² + 3 = 0')).toBeVisible()
+  await capture(page, 'phase7-student-overview')
+
+  await page.getByRole('link', { name: 'History', exact: true }).click()
+  await page.getByLabel('Filter saved work').fill('x² + 3 = 0')
+  await expect(page.locator('.list-item')).toHaveCount(1)
+  await capture(page, 'phase7-history')
+})

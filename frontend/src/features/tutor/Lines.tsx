@@ -8,6 +8,7 @@ type Props = {
   change: (lines: string[]) => void
   feedback: Feedback | undefined
   readOnly: boolean
+  onFocusLine?: (index: number, el: HTMLInputElement | null) => void
 }
 function categoryLabel(
   category: string,
@@ -23,7 +24,13 @@ function categoryLabel(
     .replaceAll('_', ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase())
 }
-export function Lines({ lines, change, feedback, readOnly }: Props) {
+export function Lines({
+  lines,
+  change,
+  feedback,
+  readOnly,
+  onFocusLine,
+}: Props) {
   const { t } = useLocale()
   const inputs = useRef<(HTMLInputElement | null)[]>([])
   function focus(i: number) {
@@ -63,6 +70,7 @@ export function Lines({ lines, change, feedback, readOnly }: Props) {
                   readOnly={readOnly}
                   placeholder={t('Write a step', 'चरण लिखें')}
                   value={value}
+                  onFocus={(e) => onFocusLine?.(i, e.currentTarget)}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || readOnly) return
                     if (e.key === 'Enter') {

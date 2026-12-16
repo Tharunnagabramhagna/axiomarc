@@ -11,6 +11,7 @@ import {
   PenLine,
   Save,
   Send,
+  Sparkles,
   Unlock,
 } from 'lucide-react'
 import { useLocale } from '../../i18n/locale'
@@ -28,6 +29,24 @@ import {
 import { Photo } from './Photo'
 import { Lines } from './Lines'
 import './tutor.css'
+
+const SYMBOLS = [
+  '²',
+  '³',
+  '√',
+  '±',
+  '−',
+  '×',
+  '÷',
+  '=',
+  '≠',
+  '≤',
+  '≥',
+  'π',
+  'θ',
+  '(',
+  ')',
+]
 
 export default function Tutor() {
   const [params] = useSearchParams()
@@ -66,6 +85,11 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
   const [confirm, setConfirm] = useState(false)
   const generation = useRef(0)
   const controller = useRef<AbortController | null>(null)
+  const activeLine = useRef<{ index: number; el: HTMLInputElement | null }>({
+    index: 0,
+    el: null,
+  })
+
   const submitted = !!saved?.submitted
   const dirty =
     work.problem !== (saved?.problem ?? '') ||
@@ -74,7 +98,9 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
     !!work.problem.trim() && work.lines.every((line) => !!line.trim())
   const locked =
     busy === 'submit' || submitted || busy === 'linear' || busy === 'quadratic'
+
   useEffect(() => () => controller.current?.abort(), [])
+
   function change(next: Work) {
     generation.current++
     controller.current?.abort()
@@ -85,6 +111,29 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
     setFeedback(undefined)
     setAnswer('')
   }
+
+  function insertSymbol(symbol: string) {
+    if (locked) return
+    const target = activeLine.current
+    const idx = Math.min(target.index, work.lines.length - 1)
+    const input = target.el
+    const current = work.lines[idx] ?? ''
+    const start = input?.selectionStart ?? current.length
+    const end = input?.selectionEnd ?? current.length
+    const nextLine = current.slice(0, start) + symbol + current.slice(end)
+    change({
+      ...work,
+      lines: work.lines.map((l, i) => (i === idx ? nextLine : l)),
+    })
+    requestAnimationFrame(() => {
+      if (input) {
+        input.focus()
+        const pos = start + symbol.length
+        input.setSelectionRange(pos, pos)
+      }
+    })
+  }
+
   async function run(action: Action) {
     if (busy || submitted) return
     const snapshot = generation.current
@@ -143,6 +192,7 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
       }
     }
   }
+
   const status = submitted
     ? t('Submitted', 'जमा किया')
     : busy === 'save'
@@ -161,15 +211,36 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
         : saved?.version
           ? 'saved'
           : 'fresh'
+
+  const disabledReason = editing
+    ? t(
+        'Confirm your problem statement first to enable step checking.',
+        'चरण जाँचने के लिए पहले प्रश्न की पुष्टि करें।',
+      )
+    : !complete
+      ? t(
+          'Enter at least one non-empty step (remove any blank lines) to enable Check steps.',
+          'चरण जाँचने के लिए कम से कम एक भरा हुआ चरण लिखें (खाली पंक्ति हटाएँ)।',
+        )
+      : ''
+
   return (
-    <div className="flow">
+    <div className="tutor-canvas">
       <Unsaved active={dirty || !!busy} />
-      <div className="row spread wrap-actions">
-        <h1>
-          {work.task
-            ? t('Class assignment', 'कक्षा असाइनमेंट')
-            : t('Private practice', 'निजी अभ्यास')}
-        </h1>
+
+      <div className="tutor-header">
+        <div className="flow" style={{ gap: '4px' }}>
+          <span className="page-header-eyebrow">
+            {work.task
+              ? t('Classroom workflow', 'कक्षा कार्य')
+              : t('Guided workspace', 'मार्गदर्शित अभ्यास')}
+          </span>
+          <h1>
+            {work.task
+              ? t('Class assignment', 'कक्षा असाइनमेंट')
+              : t('Private practice', 'निजी अभ्यास')}
+          </h1>
+        </div>
         <div className="row">
           <span role="status" className={'status-pill ' + statusTone}>
             {status}
@@ -187,50 +258,13 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
           )}
         </div>
       </div>
-      <div className="study-grid">
-        <section className="panel flow">
+
+      <section className="panel tutor-card flow">
+        <div className="row spread wrap-actions">
           <h2 className="row">
             <FileQuestion />
             {t('Problem', 'प्रश्न')}
           </h2>
-          {editing ? (
-            <>
-              <label>
-                {t('Type or paste your problem', 'प्रश्न लिखें या पेस्ट करें')}
-                <textarea
-                  rows={4}
-                  className="math"
-                  disabled={locked}
-                  placeholder="2x + 3 = 11"
-                  value={work.problem}
-                  onChange={(e) => change({ ...work, problem: e.target.value })}
-                />
-              </label>
-              <button
-                type="button"
-                className="btn primary"
-                disabled={!work.problem.trim() || !!busy}
-                onClick={() => setEditing(false)}
-              >
-                <Check />
-                {t('Confirm problem', 'प्रश्न पक्का करें')}
-              </button>
-            </>
-          ) : (
-            <div className="question">
-              <p className="math">{work.problem}</p>
-              {!work.task && !submitted && (
-                <button
-                  type="button"
-                  className="link"
-                  disabled={!!busy}
-                  onClick={() => setEditing(true)}
-                >
-                  {t('Edit problem', 'प्रश्न बदलें')}
-                </button>
-              )}
-            </div>
-          )}
           {!locked && (
             <Photo
               assigned={!!work.task}
@@ -248,85 +282,178 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
               }}
             />
           )}
-          {fixtureMode && !work.task && !dirty && !saved && editing && (
-            <div className="samples flow">
-              <strong>{t('Try a sample', 'नमूना आज़माएँ')}</strong>
-              <div className="row wrap-actions">
+        </div>
+
+        {editing ? (
+          <>
+            {!work.problem.trim() && (
+              <div className="tutor-empty-lead">
+                <Sparkles />
+                <span>
+                  {t(
+                    'Type or paste a maths or physics problem, upload a photo to extract text, or try a sample below.',
+                    'गणित या भौतिकी का प्रश्न लिखें, फ़ोटो से पाठ निकालें, या नीचे दिया गया नमूना चुनें।',
+                  )}
+                </span>
+              </div>
+            )}
+            <label>
+              {t('Type or paste your problem', 'प्रश्न लिखें या पेस्ट करें')}
+              <textarea
+                rows={3}
+                className="math"
+                disabled={locked}
+                placeholder={t(
+                  'Enter your equation or word problem…',
+                  'अपना समीकरण या प्रश्न यहाँ लिखें…',
+                )}
+                value={work.problem}
+                onChange={(e) => change({ ...work, problem: e.target.value })}
+              />
+            </label>
+            <div className="row spread wrap-actions">
+              <button
+                type="button"
+                className="btn primary"
+                disabled={!work.problem.trim() || !!busy}
+                onClick={() => setEditing(false)}
+              >
+                <Check />
+                {t('Confirm problem', 'प्रश्न पक्का करें')}
+              </button>
+              {fixtureMode && !work.task && !dirty && !saved && (
+                <div className="row wrap-actions">
+                  <span className="text-sm muted">
+                    {t('Try a sample:', 'नमूना:')}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    disabled={!!busy}
+                    onClick={() => run('linear')}
+                  >
+                    {t('Linear', 'रैखिक')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    disabled={!!busy}
+                    onClick={() => run('quadratic')}
+                  >
+                    {t('Quadratic', 'द्विघात')}
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="question-card question">
+            <p className="math">{work.problem}</p>
+            {!work.task && !submitted && (
+              <div>
                 <button
                   type="button"
-                  className="btn secondary"
+                  className="link"
                   disabled={!!busy}
-                  onClick={() => run('linear')}
+                  onClick={() => setEditing(true)}
                 >
-                  {t('Linear', 'रैखिक')}
-                </button>
-                <button
-                  type="button"
-                  className="btn secondary"
-                  disabled={!!busy}
-                  onClick={() => run('quadratic')}
-                >
-                  {t('Quadratic', 'द्विघात')}
+                  {t('Edit problem', 'प्रश्न बदलें')}
                 </button>
               </div>
-            </div>
-          )}
-        </section>
-        <section className="panel flow">
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="panel tutor-card flow">
+        <div className="flow" style={{ gap: '6px' }}>
           <h2 className="row">
             <PenLine />
             {t('Your working', 'आपका हल')}
           </h2>
-          <p>
+          <p className="text-sm">
             {t(
               'Use one line per step. Press Enter to add a line.',
               'हर चरण नई पंक्ति में लिखें। पंक्ति जोड़ने के लिए Enter दबाएँ।',
+            )}{' '}
+            <span className="muted">
+              {fixtureMode
+                ? t(
+                    'Fixture checker verifies the Linear and Quadratic samples; other steps are marked unverified.',
+                    'डेमो जाँच केवल रैखिक और द्विघात नमूने जांचती है; अन्य चरण असत्यापित दिखेंगे।',
+                  )
+                : t(
+                    'Supported algebraic and physics transforms are checked by the backend; unsupported steps are marked unverified.',
+                    'समर्थित गणित और भौतिकी चरण बैकएंड द्वारा जाँचे जाते हैं; असमर्थित चरण असत्यापित दिखेंगे।',
+                  )}
+            </span>
+          </p>
+        </div>
+
+        {!locked && (
+          <div
+            className="symbol-bar"
+            role="toolbar"
+            aria-label={t('Math symbols', 'गणित के चिह्न')}
+          >
+            <span className="symbol-bar-label">{t('Symbols', 'चिह्न')}</span>
+            {SYMBOLS.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className="symbol-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => insertSymbol(s)}
+                aria-label={t('Insert ', 'डालें ') + s}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <Lines
+          readOnly={locked}
+          lines={work.lines}
+          change={(lines) => change({ ...work, lines })}
+          feedback={feedback}
+          onFocusLine={(index, el) => {
+            activeLine.current = { index, el }
+          }}
+        />
+
+        {feedback?.status === 'correct' && (
+          <div className="notice success" role="status">
+            <CheckCheck />
+            <span>{t('These steps check out.', 'ये चरण सही हैं।')}</span>
+          </div>
+        )}
+        {feedback?.status === 'unsupported' && (
+          <div className="notice" role="status">
+            <Info />
+            <span>
+              {t(
+                'These steps could not be verified. No verdict was recorded.',
+                'इन चरणों की जाँच नहीं हो सकी। कोई निर्णय नहीं दिया गया।',
+              )}
+            </span>
+          </div>
+        )}
+        <Failure error={error} />
+        {busy && (
+          <p className="loading-inline row text-sm muted" role="status">
+            <LoaderCircle className="spin" />
+            {t('Working…', 'प्रतीक्षा करें…')}
+          </p>
+        )}
+
+        {!submitted && (
+          <div className="composer-footer">
+            {disabledReason && (
+              <p className="composer-reason">{disabledReason}</p>
             )}
-          </p>
-          <p className="text-sm muted">
-            {fixtureMode
-              ? t(
-                  'Fixture checker verifies the Linear and Quadratic samples; other steps are marked unverified.',
-                  'डेमो जाँच केवल रैखिक और द्विघात नमूने जाँचती है; अन्य चरण असत्यापित दिखेंगे।',
-                )
-              : t(
-                  'Supported algebraic and physics transforms are checked by the backend; unsupported steps are marked unverified.',
-                  'समर्थित गणित और भौतिकी चरण बैकएंड द्वारा जाँचे जाते हैं; असमर्थित चरण असत्यापित दिखेंगे।',
-                )}
-          </p>
-          <Lines
-            readOnly={locked}
-            lines={work.lines}
-            change={(lines) => change({ ...work, lines })}
-            feedback={feedback}
-          />
-          {feedback?.status === 'correct' && (
-            <div className="notice success" role="status">
-              <CheckCheck />
-              {t('These steps check out.', 'ये चरण सही हैं।')}
-            </div>
-          )}
-          {feedback?.status === 'unsupported' && (
-            <div className="notice" role="status">
-              <Info />
-              <span>
-                {t(
-                  'These steps could not be verified. No verdict was recorded.',
-                  'इन चरणों की जाँच नहीं हो सकी। कोई निर्णय नहीं दिया गया।',
-                )}
-              </span>
-            </div>
-          )}
-          <Failure error={error} />
-          {busy && (
-            <p className="loading-inline row text-sm muted" role="status">
-              <LoaderCircle className="spin" />
-              {t('Working…', 'प्रतीक्षा करें…')}
-            </p>
-          )}
-          {!submitted && (
-            <>
-              <div className="row wrap-actions spread">
+            <div className="row wrap-actions spread">
+              <div className="row wrap-actions">
                 <button
                   type="button"
                   className="btn primary"
@@ -338,43 +465,57 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
                     ? t('Next hint', 'अगला संकेत')
                     : t('Check steps', 'चरण जाँचें')}
                 </button>
-                {answer ? (
-                  <div className="notice success answer-box" role="status">
-                    <Unlock />
-                    <span>{t('Answer', 'उत्तर')}</span>
-                    <strong className="math">{answer}</strong>
-                  </div>
-                ) : (
+                {work.task && (
                   <button
                     type="button"
                     className="btn secondary"
-                    onClick={() => run('reveal')}
-                    disabled={
-                      !!busy || editing || feedback?.answerLocked !== false
-                    }
+                    disabled={!!busy || !complete}
+                    onClick={() => setConfirm(true)}
                   >
-                    <LockKeyhole />
-                    {feedback?.answerLocked === false
-                      ? t('Request answer', 'उत्तर माँगें')
-                      : t('Answer locked', 'उत्तर बंद है')}
+                    <Send />
+                    {t('Submit work', 'काम जमा करें')}
                   </button>
                 )}
               </div>
-              {work.task && (
+
+              {answer ? (
+                <div className="notice success answer-box" role="status">
+                  <Unlock />
+                  <span>{t('Answer', 'उत्तर')}</span>
+                  <strong className="math">{answer}</strong>
+                </div>
+              ) : (
                 <button
                   type="button"
                   className="btn secondary"
-                  disabled={!!busy || !complete}
-                  onClick={() => setConfirm(true)}
+                  onClick={() => run('reveal')}
+                  disabled={
+                    !!busy || editing || feedback?.answerLocked !== false
+                  }
                 >
-                  <Send />
-                  {t('Submit work', 'काम जमा करें')}
+                  <LockKeyhole />
+                  {feedback?.answerLocked === false
+                    ? t('Request answer', 'उत्तर माँगें')
+                    : t('Answer locked', 'उत्तर बंद है')}
                 </button>
               )}
-            </>
-          )}
-        </section>
-      </div>
+            </div>
+
+            {!answer && (
+              <p className="lock-note">
+                <LockKeyhole style={{ width: '15px', height: '15px' }} />
+                <span>
+                  {t(
+                    'Answers stay locked until server-verified attempts or the guided hint ladder is completed.',
+                    'सत्यापित प्रयासों या मार्गदर्शन संकेत श्रृंखला के पूरे होने तक अंतिम उत्तर बंद रहता है।',
+                  )}
+                </span>
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+
       {confirm && (
         <Dialog
           title={t('Submit this work?', 'काम जमा करें?')}

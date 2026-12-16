@@ -1,12 +1,83 @@
-.study-grid {
+.tutor-canvas {
+  max-width: 880px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.tutor-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.tutor-card {
+  padding: clamp(18px, 2.8vw, 28px);
+}
+.question-card {
+  padding: 18px 20px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 14px;
   display: grid;
-  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.45fr);
-  gap: 24px;
-  align-items: start;
+  gap: 12px;
+}
+.question-card .math {
+  color: var(--text);
+  font-size: clamp(1.18rem, 2vw, 1.38rem);
+}
+.tutor-empty-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  font-size: 0.92rem;
+  color: var(--text);
+}
+.tutor-empty-lead svg {
+  color: var(--accent);
+  margin-top: 2px;
 }
 
-.study-grid h2 svg,
-.success svg {
+.symbol-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+.symbol-bar-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+.symbol-btn {
+  min-width: 36px;
+  min-height: 36px;
+  padding-inline: 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-family: 'Cambria Math', Georgia, serif;
+  font-size: 1.05rem;
+  display: grid;
+  place-items: center;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+.symbol-btn:hover {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
   color: var(--accent);
 }
 
@@ -19,53 +90,79 @@
 }
 .working li input {
   border: 1px solid transparent;
-  background: transparent;
+  background: var(--surface-subtle);
   flex: 1;
-  padding: 8px;
+  padding: 9px 12px;
   min-width: 0;
+  border-radius: 10px;
 }
 .working input:not([readonly]):hover {
-  border-color: var(--border);
+  border-color: var(--border-strong);
+}
+.working input[readonly] {
+  background: transparent;
 }
 .number {
   font-size: 0.82rem;
-  font-weight: 700;
+  font-weight: 750;
   display: grid;
   place-items: center;
   flex: 0 0 30px;
   height: 30px;
   border-radius: 50%;
-  background: var(--wash);
+  background: var(--accent-soft);
   color: var(--accent);
 }
 .working .icon svg {
   width: 17px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 .wrong .number {
   color: var(--error);
-  background: color-mix(in srgb, var(--error) 9%, var(--surface));
+  background: var(--error-soft);
 }
 .working .wrong input {
   border-color: var(--error);
-}
-.hint,
-.question {
-  padding: 18px;
-  background: var(--canvas);
-  border-radius: 12px;
-  margin-top: 8px;
+  background: color-mix(in srgb, var(--error-soft) 50%, var(--surface));
 }
 .hint {
+  padding: 16px 18px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
   border-left: 3px solid var(--error);
+  border-radius: 12px;
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+.hint .row:last-child {
+  color: var(--accent);
+  font-weight: 680;
+}
+.composer-footer {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.composer-reason {
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+.lock-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  color: var(--text-muted);
 }
 .status-pill {
   display: inline-flex;
   align-items: center;
-  padding: 4px 10px;
+  padding: 4px 11px;
   border-radius: 999px;
-  font-size: 0.82rem;
-  font-weight: 650;
+  font-size: 0.8rem;
+  font-weight: 700;
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text-secondary);
@@ -73,25 +170,16 @@
 .status-pill.saved,
 .status-pill.submitted {
   color: var(--success);
-  border-color: color-mix(in srgb, var(--success) 35%, var(--border));
+  background: var(--success-soft);
+  border-color: color-mix(in srgb, var(--success) 30%, var(--border));
 }
 .status-pill.dirty {
   color: var(--warning);
-  border-color: color-mix(in srgb, var(--warning) 35%, var(--border));
+  background: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 30%, var(--border));
 }
 .answer-box {
   padding: 10px 14px;
-}
-.hint p {
-  margin-block: 10px;
-}
-.hint .row:last-child {
-  color: var(--accent);
-  font-weight: 650;
-}
-.question .math {
-  color: var(--text);
-  margin-bottom: 10px;
 }
 
 .upload {
@@ -109,12 +197,14 @@
 }
 .upload:focus-within {
   outline: var(--focus-ring) var(--accent);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 .preview {
-  height: 140px;
+  height: 156px;
   object-fit: contain;
-  background: var(--canvas);
+  background: var(--surface-subtle);
+  border-radius: 12px;
+  border: 1px solid var(--border);
 }
 .success,
 .success svg {
@@ -123,8 +213,26 @@
 .camera {
   display: none;
 }
+
+.overview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.history-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.history-search {
+  max-width: 280px;
+}
+
 @media (max-width: 900px) {
-  .study-grid {
+  .overview-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -132,7 +240,7 @@
   .camera {
     display: flex;
   }
-  .study-grid .btn,
+  .tutor-canvas .btn,
   .upload {
     font-size: 0.86rem;
     padding-inline: 12px;
@@ -140,20 +248,20 @@
 }
 @media (max-width: 480px) {
   .working li > .row {
-    gap: 3px;
+    gap: 5px;
   }
   .working .icon {
     width: 40px;
   }
-  .study-grid .btn,
+  .tutor-canvas .btn,
   .upload {
     gap: 6px;
     padding-inline: 10px;
   }
-  .study-grid .wrap-actions .btn {
+  .tutor-canvas .wrap-actions .btn {
     flex: auto;
   }
-  .study-grid .math {
-    font-size: 1.12rem;
+  .tutor-canvas .math {
+    font-size: 1.08rem;
   }
 }
