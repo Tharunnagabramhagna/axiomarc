@@ -62,6 +62,10 @@ test('get started intro skip, role selection, honest signup, and server-authorit
   await capture(page, 'phase11-getstarted-intro')
   await skip.click()
   await expect(page.getByText('How will you use AxiomArc?')).toBeVisible()
+  // Returning user in the same session skips intro automatically
+  await page.reload()
+  await expect(page.getByText('How will you use AxiomArc?')).toBeVisible()
+  await expect(skip).toHaveCount(0)
   await capture(page, 'phase6-role-selection')
 
   await page.getByRole('link', { name: 'Continue as Teacher' }).click()

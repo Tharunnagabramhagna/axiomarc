@@ -161,7 +161,26 @@ Run on a real Android device (Chrome) against `vite --mode fixtures` or a connec
   - `origin/feat/database` (`54d0950`) models `User` (lacking `name` & `language`), `Session`, `Class`, `Membership`, `Assignment`, `Question`, `Attempt` (integer PK, `mode IN ('assignment', 'private')`, `status IN ('draft', 'submitted', 'completed')`), and `StepCheck`, leaving concrete `int` vs `uuid` ID, `'assignment'` vs `'class'` mode, and `HAVING` suppression vs `suppressed: true` placeholder mismatches for backend-database integration.
 - **Physical Android status**: Remains **not tested on physical hardware** (emulation and responsive suites only).
 
+## Phase 14 · Final Frontend Acceptance, Verification & Git Checkpoint
+
+- **Final bounded performance & contrast fixes**:
+  - Ran 3 comparable Lighthouse trials per device on `vite preview` (`127.0.0.1:4181/`):
+    - **Desktop median** (`p14-d-1..3.json`): Performance `77` (range `75–80`), Accessibility `100`, Best Practices `100`, SEO `92`, `FCP 421 ms`, `LCP 452 ms` (`< 2.5 s`), `CLS 0.0007` (`< 0.1`), `SI 1,208 ms`, `TBT 540 ms`.
+    - **Mobile median** (`p14-m-1..3.json`): Performance `74` (range `72–76`), Accessibility `100`, Best Practices `100`, SEO `92`, `FCP 1,705 ms`, `LCP 1,947 ms` (`< 2.5 s`), `CLS 0.0037` (`< 0.1`), `SI 2,648 ms`, `TBT 1,182 ms`.
+    - Controlled `/sign-in` baseline (`p14-signin-d.json`, `p14-signin-after.json`) still showed `Unattributable: 410 ms` (`TBT 372 ms`), confirming remaining TBT above `200 ms` reflects Windows headless/DirectWrite variable-font & workstation overhead rather than JS execution (`~90 ms` desktop).
+  - Fixed a WCAG 2.1 AA contrast defect (`4.26:1` → `>= 4.5:1`) on `.notice.error .link` (`Retry` button inside dark-mode alerts) in `src/styles/system.css` (`color: inherit`), lifting `/sign-in` Lighthouse accessibility from `97` → `100`.
+- **Expanded regression assertions**: Added assertions in `tests/auth.spec.ts`, `tests/tutor.spec.ts`, and `tests/hardening.spec.ts` for `/get-started` returning-session intro skip, composer `Remove attachment` safety, confirming `Enter` step additions never fire silent check/save calls, and `Scroll to latest` button behavior on long threads.
+- **Reproducible build, security & dependency audit**:
+  - `npm ci` succeeded cleanly from `package-lock.json`; `npm audit` reported `0` vulnerabilities.
+  - `npm run format:check`, `npm run typecheck`, `npm run lint`, `npm run build`, `dist/` scan (`0` matches for fixture credentials, `/__fixtures`, or client secrets), and `npm test` (`18 / 18` Playwright tests) all passed cleanly.
+- **Fixture startup vs production behavior**:
+  - **Fixture review mode**: Run `npx vite --mode fixtures --host 127.0.0.1 --port 5174 --strictPort` (or `--host 0.0.0.0` on trusted Wi-Fi / `adb reverse`) inside `frontend/`. Uses opt-in synthetic fixtures only.
+  - **Production build (`npm run build` / `vite preview`)**: Strips all `/__fixtures` routes and demo credentials cleanly, keeps unimplemented auth/registration/PDF import/reveal states disabled with honest notices, and never silently falls back to fixtures.
+- **Cross-branch & physical Android status**:
+  - Non-destructive `git fetch origin` confirmed `origin/feat/backend` (`c65367e`) and `origin/feat/database` (`54d0950`) unchanged since Phase 13; dependencies remain as logged in `docs/API_CONTRACTS.md` (backend auth/cookie sessions, DB `User.name`/`language`, classroom/assignment endpoints, and `Attempt` schema alignment).
+  - **Physical Android testing**: **Not verified on physical hardware** (emulation and responsive width suites only).
+
 ## Outstanding backend blockers / next action
 
 - Live integration remains blocked outside frontend scope on `feat/backend` + `feat/database` auth (`HttpOnly` cookies + `/api/me`), classroom/assignment routes, and resolving the cross-branch schema mismatches documented in `docs/API_CONTRACTS.md`.
-- **Next action**: Tarun / integration owner reviews `feat/frontend` (`5c19d28` + Phase 13 docs) in fixture mode (`http://127.0.0.1:5174` / LAN), runs the physical Android hardware checklist, and resolves backend-database schema mismatches prior to integration.
+- **Next action**: Manual fixture acceptance & physical Android hardware check by Tarun (`http://127.0.0.1:5174` / LAN), explicit push approval when ready, and backend/database alignment before future live integration.

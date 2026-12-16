@@ -69,6 +69,15 @@ test('photo cancel, invalid files, unreadable fixture and explicit correction', 
   await expect(button(page, 'Check steps')).toBeEnabled()
   await expect(line).toHaveValue('Keep me')
   expect(changes).toEqual([])
+
+  // Opening and removing an attachment must not mutate confirmed problem or lines
+  await plus.click()
+  await menu.locator('input[capture]').setInputFiles(image)
+  await button(page, 'Remove attachment').click()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(page.locator('.question p')).toHaveText('2x+3=11')
+  await expect(line).toHaveValue('Keep me')
+  expect(changes).toEqual([])
 })
 
 test('sign error and correction, language, unsupported, unsaved guard, save and resume', async ({
@@ -209,13 +218,19 @@ test('phase 7 and 10 composer step entry, symbol insertion, no top clipping, and
   await page.getByRole('button', { name: 'Insert ²' }).click()
   await expect(line1).toHaveValue('x² + 3 = 0')
 
-  // Test persistent composer adding a next working step via Enter
+  // Test persistent composer adding a next working step via Enter without firing a check/save
+  const silentChecks: string[] = []
+  page.on('request', (req) => {
+    if (/(__fixtures\/(check|save|submit))/.test(req.url()))
+      silentChecks.push(req.url())
+  })
   const stepBox = page.getByLabel('Add next working step')
   await stepBox.fill('x² = -3')
   await stepBox.press('Enter')
   await expect(page.getByLabel('Line 2', { exact: true })).toHaveValue(
     'x² = -3',
   )
+  expect(silentChecks).toEqual([])
   await capture(page, 'phase10-conversation-desktop')
 
   await button(page, 'Save').click()

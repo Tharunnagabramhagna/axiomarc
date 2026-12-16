@@ -455,6 +455,9 @@ textarea {
   border-color: color-mix(in srgb, var(--error) 28%, var(--border));
   color: var(--error);
 }
+.notice.error .link {
+  color: inherit;
+}
 .badge {
   display: inline-flex;
   align-items: center;

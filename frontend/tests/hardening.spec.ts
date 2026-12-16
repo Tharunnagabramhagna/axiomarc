@@ -233,6 +233,16 @@ test('phase 12 persistent composer dock, long working scroll, and reduced motion
   await addLineBtn.scrollIntoViewIfNeeded()
   await expect(addLineBtn).toBeVisible()
 
+  // Scroll back to top of long thread -> Scroll-to-latest control appears & works
+  await page.locator('.tutor-thread').evaluate((el) => {
+    el.scrollTop = 0
+    el.dispatchEvent(new Event('scroll'))
+  })
+  const latestBtn = page.getByRole('button', { name: 'Scroll to latest' })
+  await expect(latestBtn).toBeVisible()
+  await latestBtn.click()
+  await expect(latestBtn).toBeHidden()
+
   const dockBox = await page.locator('.tutor-composer-dock').boundingBox()
   const threadBox = await page.locator('.tutor-thread').boundingBox()
   expect(
