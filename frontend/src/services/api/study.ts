@@ -41,7 +41,47 @@ const liveExtract = z.object({
       reason: z.string().nullable().optional(),
     }),
   ),
+  fallbackReason: z.string().nullable().optional(),
 })
+
+async function optimizeExtractionImage(file: File): Promise<File> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return file
+  }
+  const url = URL.createObjectURL(file)
+  try {
+    const img = new Image()
+    img.src = url
+    await img.decode()
+    const maxDim = Math.max(img.naturalWidth, img.naturalHeight)
+    if (!maxDim || (maxDim <= 1600 && file.size <= 600 * 1024)) {
+      return file
+    }
+    const scale = Math.min(1, 1600 / maxDim)
+    const width = Math.max(1, Math.round(img.naturalWidth * scale))
+    const height = Math.max(1, Math.round(img.naturalHeight * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return file
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, width, height)
+    ctx.drawImage(img, 0, 0, width, height)
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.85),
+    )
+    if (!blob || !blob.size || blob.size >= file.size) {
+      return file
+    }
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'photo'
+    return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' })
+  } catch {
+    return file
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
 
 const liveReveal = z.object({
   attemptId: z.string(),
@@ -241,18 +281,26 @@ export const study = {
       form.append('image', file)
       return scenario('extract', transcription, form, signal)
     }
-    form.append('file', file)
+    const prepared = await optimizeExtractionImage(file)
+    if (signal.aborted) {
+      throw new DOMException('Aborted', 'AbortError')
+    }
+    form.append('file', prepared)
     const raw = await request(
       '/api/tutor/extract',
       'POST',
       liveExtract,
       form,
       signal,
+      45000,
     )
     if (raw.extractionStatus === 'unreadable') {
       throw new ApiError('unreadable', 422)
     }
     if (raw.extractionStatus === 'unavailable') {
+      if (raw.fallbackReason === 'timeout') {
+        throw new ApiError('timeout', 504)
+      }
       throw new ApiError('unavailable', 503)
     }
     const problem =

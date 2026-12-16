@@ -11,27 +11,67 @@ ExtractionConfidence = Literal["high", "medium", "low"]
 class UncertainSpan(BaseModel):
     """Character or line span flagged as low-confidence during OCR."""
 
-    line: int = Field(..., ge=1)
+    line: int = Field(default=1, ge=1)
     text: str = Field(..., min_length=1, max_length=200)
     reason: str | None = Field(default=None, max_length=200)
+
+    @field_validator("line", mode="before")
+    @classmethod
+    def _clamp_line(cls, value: object) -> int:
+        if isinstance(value, int) and value < 1:
+            return 1
+        return value  # type: ignore[return-value]
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def _trim_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()[:200]
+        return value
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _trim_reason(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()[:200]
+            return cleaned or None
+        return value
 
 
 class GeminiExtractionPayload(BaseModel):
     """Strict schema for validating raw Gemini JSON output before use."""
 
     problemText: str = Field(default="", max_length=4000)
-    equations: list[str] = Field(default_factory=list, max_length=50)
-    lines: list[str] = Field(default_factory=list, max_length=50)
+    equations: list[str] = Field(default_factory=list, max_length=100)
+    lines: list[str] = Field(default_factory=list, max_length=100)
     uncertainSpans: list[UncertainSpan] = Field(default_factory=list, max_length=50)
     readable: bool = True
     confidence: ExtractionConfidence = "high"
+
+    @field_validator("problemText", mode="before")
+    @classmethod
+    def _clamp_problem_text(cls, value: object) -> str:
+        if isinstance(value, str):
+            return value.strip()[:4000]
+        return "" if value is None else str(value)[:4000]
 
     @field_validator("equations", "lines", mode="before")
     @classmethod
     def _clean_string_list(cls, value: object) -> list[str]:
         if not isinstance(value, list):
             raise ValueError("Expected a list of strings.")
-        return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+        return [item.strip() for item in value if isinstance(item, str) and item.strip()][:100]
+
+    @field_validator("uncertainSpans", mode="before")
+    @classmethod
+    def _clean_uncertain_spans(cls, value: object) -> object:
+        if not isinstance(value, list):
+            return value
+        cleaned = []
+        for item in value:
+            if isinstance(item, dict) and str(item.get("text", "")).strip():
+                cleaned.append(item)
+        return cleaned[:50]
 
 
 class TutorExtractResponse(BaseModel):

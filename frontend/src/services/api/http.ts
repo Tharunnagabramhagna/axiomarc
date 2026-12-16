@@ -39,8 +39,9 @@ export async function request<T>(
   schema: ZodType<T>,
   body?: unknown,
   signal?: AbortSignal,
+  timeoutMs = 15000,
 ): Promise<T> {
-  const timeout = AbortSignal.timeout(15000)
+  const timeout = AbortSignal.timeout(timeoutMs)
   const form = body instanceof FormData
   try {
     const response = await fetch(path, {
