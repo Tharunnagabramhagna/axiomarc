@@ -701,6 +701,18 @@ textarea.composer-textarea:focus {
   .starter-grid {
     grid-template-columns: 1fr;
   }
+  .tutor-session-bar {
+    padding: 8px 14px;
+    gap: 8px;
+  }
+  .tutor-session-eyebrow {
+    display: none;
+  }
+  .tutor-session-bar .btn {
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 0.84rem;
+  }
 }
 @media (max-width: 480px) {
   .working li > .row {

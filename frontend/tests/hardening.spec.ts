@@ -22,7 +22,7 @@ async function assertAccessible(page: Page, context: string) {
   ).toEqual([])
 }
 
-test('accessibility scans across routes in light and dark themes', async ({
+test('accessibility scans across public and student routes in light and dark themes', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1366, height: 768 })
@@ -69,9 +69,14 @@ test('accessibility scans across routes in light and dark themes', async ({
 
   await page.locator('.avatar').click()
   await assertAccessible(page, 'student-profile-dark')
-  await page.getByRole('button', { name: 'Sign out' }).click()
+})
 
+test('accessibility scans across teacher studio routes in light and dark themes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
   await signIn(page, 'teacher', '/teacher')
+  await page.getByRole('button', { name: 'Dark theme' }).click()
   await expect(page.getByText('Misconception snapshot')).toBeVisible()
   await assertAccessible(page, 'teacher-overview-dark')
   await page.getByRole('link', { name: 'Classes', exact: true }).click()
@@ -199,4 +204,44 @@ test('phase 9 reduced-motion intro skip and responsive width sweep', async ({
   await page.locator('.language select').selectOption('hi')
   await assertNoOverflow(page, 390)
   await capture(page, 'phase9-teacher-390-hi-dark')
+})
+
+test('phase 12 persistent composer dock, long working scroll, and reduced motion', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await signIn(page, 'student', '/tutor')
+  await expect(page.getByText('What are we learning today?')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Quadratic', exact: true }).click()
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.locator('.wrong')).toBeVisible()
+
+  // Append extra steps via persistent composer so conversation thread scrolls independently
+  const addStep = page.getByLabel('Add next working step')
+  for (let s = 4; s <= 9; s++) {
+    await addStep.fill(`(x - 2)(x - 3) = 0 # step ${s}`)
+    await addStep.press('Enter')
+  }
+  await page
+    .getByLabel('Add line', { exact: false })
+    .first()
+    .isVisible()
+    .catch(() => {})
+  const addLineBtn = page.getByRole('button', { name: 'Add line' })
+  await addLineBtn.scrollIntoViewIfNeeded()
+  await expect(addLineBtn).toBeVisible()
+
+  const dockBox = await page.locator('.tutor-composer-dock').boundingBox()
+  const threadBox = await page.locator('.tutor-thread').boundingBox()
+  expect(
+    dockBox && threadBox && threadBox.y + threadBox.height <= dockBox.y + 1,
+  ).toBe(true)
+  await capture(page, 'phase12-composer-desktop')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Dark theme' }).click()
+  await assertNoOverflow(page, 390)
+  await capture(page, 'phase12-composer-mobile-dark')
 })

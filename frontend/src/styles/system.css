@@ -538,7 +538,7 @@ textarea {
   letter-spacing: 0.06em;
   color: var(--accent);
 }
-:lang(hi):is(body) :is(h1, h2, h3, p, a, button, label) {
+html[lang='hi'] :where(h1, h2, h3, p, a, button, label) {
   letter-spacing: 0;
   line-height: 1.55;
 }

@@ -904,13 +904,10 @@ function Editor({
                       className="composer-textarea math"
                       disabled={locked}
                       aria-label={t(
-                        'Add next working step',
-                        'अगला गणितीय चरण जोड़ें',
+                        'Add next working step (Enter adds line, Shift+Enter newline)',
+                        'अगला गणितीय चरण जोड़ें (Enter से पंक्ति जुड़ेगी)',
                       )}
-                      placeholder={t(
-                        'Add next step… (Enter adds line · Shift+Enter newline)',
-                        'अगला चरण लिखें… (Enter से पंक्ति जुड़ेगी)',
-                      )}
+                      placeholder={t('Add next step…', 'अगला चरण लिखें…')}
                       value={stepDraft}
                       onFocus={(e) => {
                         activeTarget.current = {

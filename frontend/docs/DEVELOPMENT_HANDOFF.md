@@ -143,6 +143,16 @@ Run on a real Android device (Chrome) against `vite --mode fixtures` or a connec
 - **Auth refinement (`auth.css`)**: Added soft atmospheric radial wash, elevated `.auth-card`, focus glow rings, and smooth tab-panel crossfade (`#auth-panel`).
 - Verified `format:check`, `typecheck`, `lint`, `build`, and `16 / 16` Playwright tests passing.
 
+## Phase 12 · Performance Recovery & Final UX Verification
+
+- **Measured Chrome trace & Lighthouse diagnosis (`p12-before-*` -> `p12-after-*`)**:
+  - Profiled `vite preview` (`127.0.0.1:4181`) via Chromium `Tracing` CDP & Lighthouse: isolated `Style & Layout` long tasks (`517.9 ms` desktop / `1,800.9 ms` mobile) triggered by initial layout of off-screen landing sections, `text-wrap: pretty`, `:lang(hi)` tree matching, and `:has(.app-shell)` root invalidation.
+  - Replaced root `:has(.app-shell)` with scoped `html.workspace-locked` in `Shell.tsx` / `globals.css`, switched `system.css` Hindi selector to `html[lang='hi'] :where(...)`, removed `text-wrap: pretty`, and added `content-visibility: auto` on `.preview-band` and `.how` in `landing.css`.
+  - **Lighthouse Desktop (`p12-after-desktop.json`)**: Performance `78` (`+3` vs Phase 9), Accessibility `100`, Best Practices `100`, SEO `92` (`FCP 0.4 s`, `LCP 0.5 s`, `CLS 0.001`, `TBT 490 ms`, `SI 1.2 s`).
+  - **Lighthouse Mobile (`p12-after-mobile.json`)**: Performance `75`, Accessibility `100`, Best Practices `100`, SEO `92` (`FCP 1.7 s`, `LCP 1.9 s`, `CLS 0.004`, `TBT 1,160 ms` — improved by `420 ms` vs before-measurement, `SI 2.7 s`). Remaining main-thread `Unattributable` work stems from DirectWrite Windows variable-font shaping (`Manrope Variable`) + headless CPU load; preserved all accessibility and visual fidelity rather than removing webfonts.
+- **Full responsive, `/tutor`, reduced-motion & `dist/` safety audit**:
+  - Verified `format:check`, `typecheck`, `lint`, `build`, `dist/` fixture scan (`0` matches for `learn-demo`, fixture emails, or `/__fixtures`), and all `18 / 18` Playwright tests passing.
+
 ## Outstanding backend blockers / next action
 
 - Live FastAPI backend on port `8000` is unavailable locally (`origin/feat/backend` currently relies on in-memory storage + placeholder `X-User-Id`/`X-User-Role` headers and lacks `/api/auth/*`, `/api/me`, `/api/classes`, and `/api/assignments*`); production sign-in and self-registration remain intentionally disabled and fixture routes are stripped from `dist/`.

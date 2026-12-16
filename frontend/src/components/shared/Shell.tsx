@@ -76,6 +76,13 @@ export function Shell({
   })
 
   useEffect(() => {
+    document.documentElement.classList.add('workspace-locked')
+    return () => {
+      document.documentElement.classList.remove('workspace-locked')
+    }
+  }, [])
+
+  useEffect(() => {
     try {
       localStorage.setItem(SIDEBAR_KEY, collapsed ? 'collapsed' : 'expanded')
     } catch {
