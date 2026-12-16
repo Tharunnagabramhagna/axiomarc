@@ -5,9 +5,20 @@ from pathlib import Path
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    f"sqlite:///{(Path(__file__).resolve().parent / 'axiomarc.db').as_posix()}",
+def normalize_database_url(url: str) -> str:
+    """Normalize Neon/Heroku postgres:// and postgresql:// URLs to psycopg v3."""
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
+DATABASE_URL = normalize_database_url(
+    os.getenv(
+        "DATABASE_URL",
+        f"sqlite:///{(Path(__file__).resolve().parent / 'axiomarc.db').as_posix()}",
+    )
 )
 
 engine = create_engine(
@@ -15,6 +26,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False}
     if DATABASE_URL.startswith("sqlite")
     else {},
+    **({} if DATABASE_URL.startswith("sqlite") else {"pool_pre_ping": True, "pool_recycle": 300}),
 )
 
 

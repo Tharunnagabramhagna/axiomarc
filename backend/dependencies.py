@@ -46,6 +46,9 @@ def _build_session_factory(database_url: str) -> sessionmaker[Session]:
         kwargs["connect_args"] = {"check_same_thread": False}
         if database_url == "sqlite:///:memory:":
             kwargs["poolclass"] = StaticPool
+    else:
+        kwargs["pool_pre_ping"] = True
+        kwargs["pool_recycle"] = 300
 
     engine = create_engine(database_url, **kwargs)
     if database_url.startswith("sqlite"):

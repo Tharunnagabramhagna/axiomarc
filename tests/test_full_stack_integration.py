@@ -321,3 +321,18 @@ def test_full_cross_module_teacher_student_tutor_and_analytics_flow(live_app) ->
     )
     assert relogin.status_code == 200
     assert relogin.json()["name"] == "Student 1"
+
+
+def test_neon_postgres_url_normalization() -> None:
+    from database.connection import normalize_database_url
+
+    neon_url = "postgresql://user:pass@ep-cool-sky.us-east-2.aws.neon.tech/neondb?sslmode=require"
+    assert normalize_database_url(neon_url).startswith("postgresql+psycopg://")
+
+    legacy_url = "postgres://user:pass@ep-cool-sky.us-east-2.aws.neon.tech/neondb?sslmode=require"
+    assert normalize_database_url(legacy_url).startswith("postgresql+psycopg://")
+
+    settings = Settings(app_env="production", database_url=neon_url)
+    assert settings.resolved_database_url("sqlite:///fallback.db").startswith(
+        "postgresql+psycopg://"
+    )

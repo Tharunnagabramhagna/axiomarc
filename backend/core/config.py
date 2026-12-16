@@ -47,7 +47,12 @@ class Settings(BaseSettings):
     def resolved_database_url(self, default_url: str) -> str:
         """Return configured database URL, isolating test runs in-memory by default."""
         if self.database_url and self.database_url.strip():
-            return self.database_url.strip()
+            url = self.database_url.strip()
+            if url.startswith("postgres://"):
+                return "postgresql+psycopg://" + url[len("postgres://") :]
+            if url.startswith("postgresql://"):
+                return "postgresql+psycopg://" + url[len("postgresql://") :]
+            return url
         if self.app_env == "test":
             return "sqlite:///:memory:"
         return default_url
