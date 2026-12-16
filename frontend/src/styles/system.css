@@ -20,7 +20,7 @@
 body {
   background: var(--canvas);
   color: var(--text);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
 }
 h1,

@@ -24,7 +24,7 @@ import { HomeLogo, Tools } from '../../components/shared/Tools'
 import './landing.css'
 
 export function Landing() {
-  const { t, lang } = useLocale()
+  const { t } = useLocale()
   const [teachers, setTeachers] = useState(false)
   const [menu, setMenu] = useState(false)
   const [demoCase, setDemoCase] = useState<'quadratic' | 'linear'>('quadratic')
@@ -207,7 +207,7 @@ export function Landing() {
               <Atom />
               <span>
                 {t(
-                  'Maths & Physics · English & हिन्दी',
+                  'Maths & Physics · English & Hindi',
                   'गणित और भौतिकी · अंग्रेज़ी और हिन्दी',
                 )}
               </span>
@@ -403,9 +403,7 @@ export function Landing() {
               <article className="panel pathway-box flow">
                 <h3>
                   {t(
-                    lang === 'hi'
-                      ? 'हिन्दी और अंग्रेज़ी में समान रूप से उपलब्ध'
-                      : 'Built equally for English & हिन्दी',
+                    'Built equally for English & Hindi',
                     'अंग्रेज़ी और हिन्दी दोनों में समान अनुभव',
                   )}
                 </h3>

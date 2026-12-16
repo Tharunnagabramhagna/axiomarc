@@ -68,9 +68,20 @@ test('accessibility scans across routes in light and dark themes', async ({
   await assertAccessible(page, 'student-history-dark')
 
   await page.locator('.avatar').click()
+  await assertAccessible(page, 'student-profile-dark')
   await page.getByRole('button', { name: 'Sign out' }).click()
 
-  await signIn(page, 'teacher', '/insights')
+  await signIn(page, 'teacher', '/teacher')
+  await expect(page.getByText('Misconception snapshot')).toBeVisible()
+  await assertAccessible(page, 'teacher-overview-dark')
+  await page.getByRole('link', { name: 'Classes', exact: true }).click()
+  await assertAccessible(page, 'teacher-classes-dark')
+  await page
+    .getByRole('navigation', { name: 'Workspace' })
+    .getByRole('link', { name: 'Assignments', exact: true })
+    .click()
+  await assertAccessible(page, 'teacher-assignments-dark')
+  await page.getByRole('link', { name: 'Insights', exact: true }).click()
   await expect(page.locator('table')).toBeVisible()
   await assertAccessible(page, 'teacher-insights-dark')
   await page.getByRole('button', { name: 'Light theme' }).click()
@@ -160,4 +171,32 @@ test('phase 5 collapsible sidebar persistence and mobile drawer navigation', asy
   await expect(drawer).toBeHidden()
   await expect(page).toHaveURL(/\/classes$/)
   await assertNoOverflow(page, 390)
+})
+
+test('phase 9 reduced-motion intro skip and responsive width sweep', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/get-started')
+  await expect(page.getByText('How will you use AxiomArc?')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Skip intro' })).toHaveCount(0)
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  for (const width of [320, 390, 768, 1024, 1366, 1440]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/student/sign-in')
+    await assertNoOverflow(page, width)
+  }
+
+  await signIn(page, 'teacher', '/teacher')
+  for (const width of [320, 390, 768, 1024, 1366, 1440]) {
+    await page.setViewportSize({ width, height: 844 })
+    await assertNoOverflow(page, width)
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Dark theme' }).click()
+  await capture(page, 'phase9-teacher-390-dark')
+  await page.locator('.language select').selectOption('hi')
+  await assertNoOverflow(page, 390)
+  await capture(page, 'phase9-teacher-390-hi-dark')
 })

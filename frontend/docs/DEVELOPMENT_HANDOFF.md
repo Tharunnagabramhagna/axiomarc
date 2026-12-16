@@ -115,7 +115,18 @@ Run on a real Android device (Chrome) against `vite --mode fixtures` or a connec
 - Added `EmptyState` and `Skeleton` states across `School.tsx` and `Assignments.tsx`; removed dead `Overview` code from `School.tsx`.
 - Expanded `tests/classroom.spec.ts` to verify Teacher Overview and honest PDF import rejection (`15 / 15` Playwright tests passing).
 
+## Phase 9 · Quality, Integration Audit & Release Verification
+
+- **Remote integration audit (non-destructive)**: Fetched `origin/feat/backend` (`628451f`) and `origin/feat/database` (`54d0950`). Documented actual implemented backend routes (`/api/health`, `/api/tutor/extract`, `/api/attempts`, `/api/attempts/{id}/confirm`, `/api/attempts/{id}/check`, `/api/attempts/{id}/reveal`, `/api/attempts/{id}/submit`, `/api/history`, `/api/classes/{id}/insights`) and 8 confirmed schema/route discrepancies in `docs/API_CONTRACTS.md`. Updated `src/services/api/study.ts` Zod decoder (`liveCheck`) to handle backend `unverified` -> `unsupported` normalization alongside fixture shapes.
+- **Accessibility & responsive verification**: Extended `tests/hardening.spec.ts` to run `@axe-core/playwright` across `/`, `/get-started`, `/student/sign-in`, `/student/sign-up`, `/student`, `/tutor`, `/classes`, `/history`, `/teacher`, `/assignments`, `/insights`, and `/profile` in light and dark themes (`0` critical/serious violations), plus a `320px`, `390px`, `768px`, `1024px`, `1366px`, `1440px` overflow sweep, reduced-motion `/get-started` skip, and dark + Hindi mobile captures (`phase9-teacher-390-dark.png`, `phase9-teacher-390-hi-dark.png`).
+- **Performance & CSS polish**: Removed mixed Devanagari characters from English landing strings in `src/features/public/Landing.tsx` so English visitors download only `Manrope` (`1` webfont instead of `2`, trimming eager Hindi font overhead), and updated `body` wrapping in `src/styles/system.css` to `overflow-wrap: break-word`.
+- **Lighthouse production preview audit (`vite preview`)**:
+  - Desktop (`p9d-desktop.json`): Performance `75`, Accessibility `100`, Best Practices `100`, SEO `92` (`FCP 0.4 s`, `LCP 0.5 s`, `CLS 0.001`, `TBT 600 ms`, `SI 1.3 s`).
+  - Mobile (`p9d-mobile.json`): Performance `73`, Accessibility `100`, Best Practices `100`, SEO `92` (`FCP 1.7 s`, `LCP 1.9 s`, `CLS 0.004`, `TBT 1,440 ms`, `SI 2.9 s`).
+- **Production build & verification**: `npm run format:check`, `npm run typecheck`, `npm run lint`, `npm run build` (`dist/assets/index-*.js` `347.83 kB` / `110.85 kB` gzip; `Workspace-*.js` `153.47 kB` / `43.89 kB` gzip), and `npm test` (`16 / 16` Playwright tests) all passed cleanly. Verified `dist/` contains zero fixture credential strings or `/__fixtures` routes.
+- **Physical Android testing**: **Not verified on physical hardware** (Playwright mobile viewports and emulation only). Physical Android camera capture and LAN testing remain pending manual device execution.
+
 ## Outstanding backend blockers / next action
 
-- Live FastAPI backend on port `8000` is unavailable; production sign-in remains intentionally disabled and fixture routes are stripped from `dist/`.
-- **Next action**: Once `feat/backend` lands its OpenAPI schema / routes, verify payloads against `docs/API_CONTRACTS.md` and wire live transport adapters in `src/services/api/`.
+- Live FastAPI backend on port `8000` is unavailable locally (`origin/feat/backend` currently relies on in-memory storage + placeholder `X-User-Id`/`X-User-Role` headers and lacks `/api/auth/*`, `/api/me`, `/api/classes`, and `/api/assignments*`); production sign-in and self-registration remain intentionally disabled and fixture routes are stripped from `dist/`.
+- **Next action**: Integrate database-backed `HttpOnly` session auth (`/api/auth/login`, `/api/auth/logout`, `/api/me`) and classroom/assignment CRUD endpoints on `feat/backend`, resolve the 8 discrepancies in `docs/API_CONTRACTS.md`, and run live E2E + physical Android hardware tests.

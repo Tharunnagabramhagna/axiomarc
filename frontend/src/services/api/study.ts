@@ -19,6 +19,26 @@ const incorrect = z.object({
   explanation: z.string().optional(),
   verification: z.string().optional(),
 })
+const liveCheck = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('incorrect'),
+    firstWrongLine: z.number().int().positive(),
+    category: z.string().min(1).nullable().optional(),
+    categoryLabel: z.string().nullable().optional(),
+    hint: z.string().min(1).nullable().optional(),
+    answerLocked: z.boolean(),
+    explanation: z.string().nullable().optional(),
+    verification: z.string().nullable().optional(),
+  }),
+  z.object({
+    status: z.literal('correct'),
+    answerLocked: z.boolean(),
+  }),
+  z.object({
+    status: z.literal('unverified'),
+    answerLocked: z.boolean(),
+  }),
+])
 const feedback = z.discriminatedUnion('status', [
   incorrect,
   z.object({ status: z.literal('correct'), answerLocked: z.boolean() }),
@@ -62,20 +82,39 @@ export const study = {
     language: Language,
     signal: AbortSignal,
   ): Promise<Feedback> {
-    const result = fixtureMode
-      ? await scenario(
-          'check/' + encodeURIComponent(id),
-          feedback,
-          { lines, language },
-          signal,
-        )
-      : await request(
-          '/api/attempts/' + encodeURIComponent(id) + '/check',
-          'POST',
-          incorrect,
-          { lines, language },
-          signal,
-        )
+    let result: Feedback
+    if (fixtureMode) {
+      result = await scenario(
+        'check/' + encodeURIComponent(id),
+        feedback,
+        { lines, language },
+        signal,
+      )
+    } else {
+      const raw = await request(
+        '/api/attempts/' + encodeURIComponent(id) + '/check',
+        'POST',
+        liveCheck,
+        { lines, language },
+        signal,
+      )
+      if (raw.status === 'unverified') {
+        result = { status: 'unsupported', answerLocked: true }
+      } else if (raw.status === 'correct') {
+        result = { status: 'correct', answerLocked: raw.answerLocked }
+      } else {
+        result = {
+          status: 'incorrect',
+          firstWrongLine: raw.firstWrongLine,
+          category: raw.categoryLabel ?? raw.category ?? 'ERROR',
+          hint: raw.hint ?? '',
+          answerLocked: raw.answerLocked,
+          ...(raw.explanation ? { explanation: raw.explanation } : {}),
+          ...(raw.verification ? { verification: raw.verification } : {}),
+        }
+        if (!result.hint) throw new ApiError('invalid')
+      }
+    }
     if (result.status === 'incorrect' && result.firstWrongLine > lines.length)
       throw new ApiError('invalid')
     return result
