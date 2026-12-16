@@ -153,7 +153,15 @@ Run on a real Android device (Chrome) against `vite --mode fixtures` or a connec
 - **Full responsive, `/tutor`, reduced-motion & `dist/` safety audit**:
   - Verified `format:check`, `typecheck`, `lint`, `build`, `dist/` fixture scan (`0` matches for `learn-demo`, fixture emails, or `/__fixtures`), and all `18 / 18` Playwright tests passing.
 
+## Phase 13 · Read-Only Cross-Branch Compatibility Audit
+
+- **Strict non-integration compliance**: Remained on `feat/frontend` inside `frontend/`. Ran `git ls-remote origin`, `git fetch origin`, `git ls-tree`, and `git show` non-destructively against `origin/feat/backend` (`c65367e`, updated since Phase 9) and `origin/feat/database` (`54d0950`); zero code copied, zero branches merged, zero live integration performed.
+- **Key three-way findings recorded in `docs/API_CONTRACTS.md`**:
+  - `origin/feat/backend` (`c65367e`) still implements `/api/health`, `/api/tutor/extract`, `/api/attempts*`, `/api/history`, and `/api/classes/{id}/insights` in memory with placeholder `X-User-Id` / `X-User-Role` headers (auth, `/api/me`, classes, assignments, and PDF import remain absent).
+  - `origin/feat/database` (`54d0950`) models `User` (lacking `name` & `language`), `Session`, `Class`, `Membership`, `Assignment`, `Question`, `Attempt` (integer PK, `mode IN ('assignment', 'private')`, `status IN ('draft', 'submitted', 'completed')`), and `StepCheck`, leaving concrete `int` vs `uuid` ID, `'assignment'` vs `'class'` mode, and `HAVING` suppression vs `suppressed: true` placeholder mismatches for backend-database integration.
+- **Physical Android status**: Remains **not tested on physical hardware** (emulation and responsive suites only).
+
 ## Outstanding backend blockers / next action
 
-- Live FastAPI backend on port `8000` is unavailable locally (`origin/feat/backend` currently relies on in-memory storage + placeholder `X-User-Id`/`X-User-Role` headers and lacks `/api/auth/*`, `/api/me`, `/api/classes`, and `/api/assignments*`); production sign-in and self-registration remain intentionally disabled and fixture routes are stripped from `dist/`.
-- **Next action**: Integrate database-backed `HttpOnly` session auth (`/api/auth/login`, `/api/auth/logout`, `/api/me`) and classroom/assignment CRUD endpoints on `feat/backend`, resolve the 8 discrepancies in `docs/API_CONTRACTS.md`, and run live E2E + physical Android hardware tests.
+- Live integration remains blocked outside frontend scope on `feat/backend` + `feat/database` auth (`HttpOnly` cookies + `/api/me`), classroom/assignment routes, and resolving the cross-branch schema mismatches documented in `docs/API_CONTRACTS.md`.
+- **Next action**: Tarun / integration owner reviews `feat/frontend` (`5c19d28` + Phase 13 docs) in fixture mode (`http://127.0.0.1:5174` / LAN), runs the physical Android hardware checklist, and resolves backend-database schema mismatches prior to integration.
