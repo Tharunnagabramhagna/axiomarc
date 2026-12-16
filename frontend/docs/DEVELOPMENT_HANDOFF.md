@@ -136,6 +136,13 @@ Run on a real Android device (Chrome) against `vite --mode fixtures` or a connec
   - Added auto-expanding multiline step/problem composer (`Enter` adds step / confirms problem, `Shift+Enter` newline), cursor-preserving math symbol toolbar, `Scroll to latest` control, and inline AxiomArc avatar tutor responses without inventing client-side verification or reveal bypasses.
 - Verified `format:check`, `typecheck`, `lint`, `build`, and `16 / 16` Playwright tests passing.
 
+## Phase 11 · Advanced Motion Design & Flagship Visual Refinement
+
+- **Motion system (`globals.css`, `system.css`, `shell.css`)**: Added `--duration-cinematic` (`640ms`) and `--ease-spring` tokens alongside native compositor-friendly animations (`dialogIn`, `fadeOverlay`, `slideDrawer`, `statusPulse`) with complete `@media (prefers-reduced-motion: reduce)` parity.
+- **Cinematic Get Started (`GetStarted.tsx`, `onboarding.css`)**: Upgraded the `/get-started` onboarding stage (~2.6s sequence) with radial atmospheric depth, glowing trajectory arc (`#introArcGrad`) + tracker node (`intro-dot`), equation prompt pill morphing into 3 structured lines, line 3 error emphasis, Socratic hint reveal, `Skip intro`, `Replay intro`, and staggered Student/Teacher pathway cards.
+- **Auth refinement (`auth.css`)**: Added soft atmospheric radial wash, elevated `.auth-card`, focus glow rings, and smooth tab-panel crossfade (`#auth-panel`).
+- Verified `format:check`, `typecheck`, `lint`, `build`, and `16 / 16` Playwright tests passing.
+
 ## Outstanding backend blockers / next action
 
 - Live FastAPI backend on port `8000` is unavailable locally (`origin/feat/backend` currently relies on in-memory storage + placeholder `X-User-Id`/`X-User-Role` headers and lacks `/api/auth/*`, `/api/me`, `/api/classes`, and `/api/assignments*`); production sign-in and self-registration remain intentionally disabled and fixture routes are stripped from `dist/`.

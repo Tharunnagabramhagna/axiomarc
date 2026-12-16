@@ -48,7 +48,7 @@ export default function GetStarted() {
     const timer = window.setTimeout(() => {
       markIntroSeen()
       setStage('choose')
-    }, 2100)
+    }, 2600)
     return () => window.clearTimeout(timer)
   }, [stage])
 
@@ -85,54 +85,78 @@ export default function GetStarted() {
             </div>
 
             <div className="intro-visual">
-              <svg
-                viewBox="0 0 180 140"
-                className="intro-svg"
-                aria-hidden="true"
-              >
-                <rect
-                  x="18"
-                  y="96"
-                  width="38"
-                  height="26"
-                  rx="6"
-                  fill="var(--accent-soft)"
-                  stroke="var(--accent)"
-                  strokeWidth="1.5"
-                  className="intro-step intro-step-1"
-                />
-                <rect
-                  x="68"
-                  y="70"
-                  width="38"
-                  height="52"
-                  rx="6"
-                  fill="var(--accent-soft)"
-                  stroke="var(--accent)"
-                  strokeWidth="1.5"
-                  className="intro-step intro-step-2"
-                />
-                <rect
-                  x="118"
-                  y="44"
-                  width="38"
-                  height="78"
-                  rx="6"
-                  fill="var(--brand)"
-                  fillOpacity="0.22"
-                  stroke="var(--accent)"
-                  strokeWidth="1.5"
-                  className="intro-step intro-step-3"
-                />
-                <path
-                  d="M16 100 Q 74 28 158 26"
-                  fill="none"
-                  stroke="var(--accent)"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  className="intro-arc"
-                />
-              </svg>
+              <div className="intro-scene">
+                <svg
+                  viewBox="0 0 180 140"
+                  className="intro-svg"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <linearGradient
+                      id="introArcGrad"
+                      x1="0%"
+                      y1="100%"
+                      x2="100%"
+                      y2="0%"
+                    >
+                      <stop offset="0%" stopColor="var(--brand)" />
+                      <stop offset="100%" stopColor="var(--accent)" />
+                    </linearGradient>
+                  </defs>
+                  <rect
+                    x="18"
+                    y="96"
+                    width="38"
+                    height="26"
+                    rx="7"
+                    fill="var(--accent-soft)"
+                    stroke="var(--accent)"
+                    strokeWidth="1.5"
+                    className="intro-step intro-step-1"
+                  />
+                  <rect
+                    x="68"
+                    y="70"
+                    width="38"
+                    height="52"
+                    rx="7"
+                    fill="var(--accent-soft)"
+                    stroke="var(--accent)"
+                    strokeWidth="1.5"
+                    className="intro-step intro-step-2"
+                  />
+                  <rect
+                    x="118"
+                    y="44"
+                    width="38"
+                    height="78"
+                    rx="7"
+                    fill="var(--brand)"
+                    fillOpacity="0.22"
+                    stroke="var(--accent)"
+                    strokeWidth="1.5"
+                    className="intro-step intro-step-3"
+                  />
+                  <path
+                    d="M16 100 Q 74 28 158 26"
+                    fill="none"
+                    stroke="url(#introArcGrad)"
+                    strokeWidth="3.2"
+                    strokeLinecap="round"
+                    className="intro-arc"
+                  />
+                  <circle
+                    cx="158"
+                    cy="26"
+                    r="5"
+                    fill="var(--accent)"
+                    className="intro-dot"
+                  />
+                </svg>
+                <div className="intro-problem-pill">
+                  <span className="math">x² − 5x + 6 = 0</span>
+                </div>
+              </div>
 
               <div className="intro-lines">
                 <div className="intro-line intro-line-1">

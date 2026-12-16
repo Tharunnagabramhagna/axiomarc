@@ -52,8 +52,15 @@ test('get started intro skip, role selection, honest signup, and server-authorit
   page,
 }) => {
   await page.goto('/get-started')
+  await expect(page.getByRole('main')).toBeVisible()
   const skip = page.getByRole('button', { name: 'Skip intro' })
   if (await skip.isVisible()) await skip.click()
+  await expect(page.getByText('How will you use AxiomArc?')).toBeVisible()
+  await page.getByRole('button', { name: 'Replay intro' }).click()
+  await expect(skip).toBeVisible()
+  await page.waitForTimeout(1600)
+  await capture(page, 'phase11-getstarted-intro')
+  await skip.click()
   await expect(page.getByText('How will you use AxiomArc?')).toBeVisible()
   await capture(page, 'phase6-role-selection')
 

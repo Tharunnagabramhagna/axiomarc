@@ -40,6 +40,7 @@
   --duration-fast: 150ms;
   --duration-normal: 240ms;
   --duration-slow: 420ms;
+  --duration-cinematic: 640ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
 }

@@ -587,6 +587,15 @@ textarea.composer-textarea:focus {
   color: var(--success);
   background: var(--success-soft);
   border-color: color-mix(in srgb, var(--success) 30%, var(--border));
+  animation: statusPulse var(--duration-normal) var(--ease-spring);
+}
+@keyframes statusPulse {
+  from {
+    transform: scale(0.95);
+  }
+  to {
+    transform: scale(1);
+  }
 }
 .status-pill.dirty {
   color: var(--warning);
@@ -727,5 +736,9 @@ textarea.composer-textarea:focus {
   .composer-plus,
   .starter-chip {
     transition: none;
+  }
+  .status-pill.saved,
+  .status-pill.submitted {
+    animation: none;
   }
 }

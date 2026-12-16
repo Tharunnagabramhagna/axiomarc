@@ -3,6 +3,11 @@
   display: flex;
   flex-direction: column;
   background: var(--canvas);
+  background-image: radial-gradient(
+    ellipse 80% 45% at 50% 0%,
+    color-mix(in srgb, var(--accent) 10%, transparent),
+    transparent 70%
+  );
 }
 .onboarding-head {
   height: 76px;
@@ -22,30 +27,44 @@
   padding-block: 24px 56px;
 }
 .intro-stage {
-  width: min(100%, 640px);
+  width: min(100%, 660px);
   display: grid;
   gap: 22px;
   padding: clamp(24px, 4vw, 38px);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 22px;
-  box-shadow: var(--shadow-panel);
+  border-radius: 24px;
+  box-shadow: var(--shadow-dialog);
   position: relative;
   overflow: hidden;
+  animation: introCardEnter var(--duration-normal) var(--ease-spring) both;
+}
+.intro-stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 85% 15%,
+    color-mix(in srgb, var(--brand) 12%, transparent),
+    transparent 55%
+  );
+  pointer-events: none;
 }
 .intro-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  position: relative;
 }
 .intro-mark {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-weight: 760;
+  font-weight: 780;
+  font-size: 1.04rem;
   color: var(--text);
-  animation: introFadeUp 360ms var(--ease-out) both;
+  animation: introFadeUp 360ms var(--ease-spring) both;
 }
 .intro-mark img {
   width: 34px;
@@ -53,58 +72,79 @@
 }
 .intro-visual {
   display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
-  gap: 22px;
+  grid-template-columns: 176px minmax(0, 1fr);
+  gap: 24px;
   align-items: center;
+  position: relative;
+}
+.intro-scene {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
 }
 .intro-svg {
   width: 100%;
   height: auto;
 }
+.intro-problem-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  font-size: 0.88rem;
+  color: var(--accent);
+  animation: introFadeUp 380ms var(--ease-spring) 180ms both;
+}
 .intro-step {
   opacity: 0;
-  transform: translateY(8px);
-  animation: introFadeUp 380ms var(--ease-out) forwards;
+  transform: translateY(10px);
+  animation: introFadeUp 400ms var(--ease-spring) forwards;
 }
 .intro-step-1 {
-  animation-delay: 140ms;
+  animation-delay: 160ms;
 }
 .intro-step-2 {
-  animation-delay: 300ms;
+  animation-delay: 320ms;
 }
 .intro-step-3 {
-  animation-delay: 460ms;
+  animation-delay: 480ms;
 }
 .intro-arc {
   stroke-dasharray: 220;
   stroke-dashoffset: 220;
-  animation: drawArc 680ms var(--ease-out) 240ms forwards;
+  animation: drawArc var(--duration-cinematic) var(--ease-out) 280ms forwards;
+}
+.intro-dot {
+  opacity: 0;
+  transform: scale(0.4);
+  transform-origin: 158px 26px;
+  animation: introDotPop 320ms var(--ease-spring) 860ms forwards;
 }
 .intro-lines {
   display: grid;
-  gap: 8px;
+  gap: 9px;
 }
 .intro-line {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
-  border-radius: 10px;
+  padding: 10px 13px;
+  border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   font-size: 0.96rem;
   opacity: 0;
-  transform: translateY(6px);
-  animation: introFadeUp 340ms var(--ease-out) forwards;
+  transform: translateY(8px);
+  animation: introFadeUp 360ms var(--ease-spring) forwards;
 }
 .intro-line-1 {
-  animation-delay: 560ms;
+  animation-delay: 640ms;
 }
 .intro-line-2 {
-  animation-delay: 760ms;
+  animation-delay: 860ms;
 }
 .intro-line-3 {
-  animation-delay: 980ms;
+  animation-delay: 1140ms;
   animation-name: introLineError;
 }
 .intro-line-num {
@@ -127,19 +167,37 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
+  padding: 11px 15px;
   border-radius: 12px;
   background: var(--accent-soft);
   border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
   color: var(--accent);
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   font-weight: 660;
   opacity: 0;
-  animation: introFadeUp 380ms var(--ease-out) 1280ms forwards;
+  transform: translateY(6px);
+  animation: introFadeUp 400ms var(--ease-spring) 1480ms forwards;
+}
+
+@keyframes introCardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 @keyframes drawArc {
   to {
     stroke-dashoffset: 0;
+  }
+}
+@keyframes introDotPop {
+  to {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 @keyframes introFadeUp {
@@ -151,12 +209,12 @@
 @keyframes introLineError {
   0% {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
   }
   100% {
     opacity: 1;
     transform: translateY(0);
-    border-color: color-mix(in srgb, var(--error) 45%, var(--border));
+    border-color: color-mix(in srgb, var(--error) 48%, var(--border));
     background: var(--error-soft);
   }
 }
@@ -165,7 +223,7 @@
   width: 100%;
   display: grid;
   gap: 28px;
-  animation: introFadeUp 260ms var(--ease-out) both;
+  animation: introFadeUp var(--duration-normal) var(--ease-spring) both;
 }
 .role-head {
   display: flex;
@@ -194,6 +252,9 @@
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-panel);
+  opacity: 0;
+  transform: translateY(10px);
+  animation: introFadeUp var(--duration-normal) var(--ease-spring) forwards;
   transition:
     border-color var(--duration-fast) var(--ease-out),
     transform var(--duration-fast) var(--ease-out),
@@ -202,8 +263,10 @@
 .role-card:hover {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
   transform: translateY(-2px);
+  box-shadow: var(--shadow-dialog);
 }
 .role-card-student {
+  animation-delay: 40ms;
   background: linear-gradient(
     160deg,
     var(--surface) 50%,
@@ -211,6 +274,7 @@
   );
 }
 .role-card-teacher {
+  animation-delay: 110ms;
   background: linear-gradient(
     160deg,
     var(--surface) 50%,
@@ -258,9 +322,12 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .intro-stage,
   .intro-mark,
+  .intro-problem-pill,
   .intro-step,
   .intro-arc,
+  .intro-dot,
   .intro-line,
   .intro-hint-pill,
   .role-wrap,
