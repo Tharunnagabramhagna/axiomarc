@@ -250,6 +250,57 @@ def test_extract_gemini_503_capacity_error_returns_recoverable_fallback(
     assert fake_models.call_count == 1
 
 
+def test_extract_missing_api_key_returns_manual_fallback() -> None:
+    settings = Settings(app_env="test", gemini_api_key="")
+    service = TutorService(settings=settings)
+    app = create_app(settings=settings)
+    app.dependency_overrides[get_tutor_service] = lambda: service
+    local_client = TestClient(app)
+
+    image_bytes = _render_math_image(["2x + 3 = 11"])
+    response = local_client.post(
+        "/api/tutor/extract",
+        files={"file": ("no_key.png", image_bytes, "image/png")},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["extractionStatus"] == "unavailable"
+    assert body["manualEntryAllowed"] is True
+    assert body["readable"] is False
+    assert body["fallbackReason"] == "missing_api_key"
+
+
+def test_extract_invalid_api_key_returns_manual_fallback_without_crashing(
+    test_settings: Settings,
+) -> None:
+    def _raise_invalid_key():
+        raise APIError(
+            400,
+            {"error": {"message": "API key not valid.", "status": "INVALID_ARGUMENT"}},
+            None,
+        )
+
+    client, fake_models = _build_client_with_tutor_service(
+        test_settings, _raise_invalid_key
+    )
+    image_bytes = _render_math_image(["2x + 3 = 11"])
+
+    response = client.post(
+        "/api/tutor/extract",
+        files={"file": ("bad_key.png", image_bytes, "image/png")},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["extractionStatus"] == "unavailable"
+    assert body["manualEntryAllowed"] is True
+    assert body["readable"] is False
+    assert body["fallbackReason"] == "api_error"
+    assert fake_models.call_count == 1
+    assert "AIzaDummySecretKeyForUnitTestsOnly12345" not in response.text
+
+
 def test_same_image_uses_cache_and_typed_checks_never_call_gemini(
     test_settings: Settings,
 ) -> None:
