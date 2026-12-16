@@ -86,3 +86,36 @@ Verifies a student's submitted solution steps. The backend controls verification
 
 - `POST /api/attempts/{id}/reveal`
 - `GET /api/health`
+
+---
+
+## Database Module (`database/`)
+
+The `database/` module provides the SQLAlchemy ORM schema, Alembic migrations, SQLite/SQLAlchemy session configuration, and data-access query functions.
+
+### Entities (`database/models.py`)
+
+- `User`: Account identity (`email`, `password_hash`, `role` in `teacher` | `student`).
+- `Session`: Auth session token storage (`token_hash`, `expires_at`).
+- `Class`: Teacher-owned classes with unique `join_code`.
+- `Membership`: Unique student-to-class enrollment (`uq_membership_class_student`).
+- `Assignment`: Class assignments (`draft` | `published`, `published_at`).
+- `Question`: Assignment questions (`prompt`, `answer_key`).
+- `Attempt`: Student work in `assignment` or `private` mode (`draft` | `submitted` | `completed`, `confirmed_working`, `hint_progress`, `submitted_at`).
+- `StepCheck`: Step-level verification records (`step_number > 0`, `request_id` idempotency per attempt via `uq_step_check_request`, `misconception_category`, `hint`).
+
+### Query Functions (`database/queries.py`)
+
+- **Users:** `get_user_by_id`, `get_user_by_email`, `create_user` (requires pre-hashed `password_hash`).
+- **Classes & Memberships:** `create_class`, `get_class_by_join_code`, `add_student_to_class`.
+- **Assignments & Questions:** `create_assignment`, `add_question`, `publish_assignment`, `get_published_assignments_for_student` (returns published assignments with question `id`/`prompt` only; `answer_key` is never exposed).
+- **Attempts & StepChecks:** `create_assignment_attempt`, `create_private_attempt`, `get_attempt_for_student`, `save_attempt_draft`, `submit_attempt`, `record_step_check`, `get_step_checks_for_attempt`.
+- **Teacher Analytics:**
+  - `get_class_submitted_student_count(db, teacher_id, class_id)` -> `int`: distinct students with `submitted` or `completed` assignment attempts in the class.
+  - `get_assignment_submitted_student_counts(db, teacher_id, class_id)` -> `list[dict]`: all assignments in the class (including `draft` assignments with count `0`), each reporting `assignment_id`, `title`, `status`, and `distinct_student_count` for `submitted`/`completed` attempts.
+  - `get_assignment_misconception_summary(db, teacher_id, assignment_id, minimum_group_size)` -> `list[dict]`: aggregates `misconception_category` by distinct affected students across `submitted`/`completed` assignment attempts, excluding `NULL`/empty categories, private attempts, and categories with fewer than `minimum_group_size` affected students (`minimum_group_size` is required and must be a positive integer).
+
+### Boundaries & Locking Limitations
+
+- **Database vs. Backend:** `database/queries.py` enforces role, ownership, membership, draft-state, and privacy boundaries at the data-access layer. Password hashing/verification, session token lifecycle, HTTP authentication, and symbolic step evaluation belong to `backend/`.
+- **SQLite Locking:** `save_attempt_draft` and `submit_attempt` use conditional SQL `UPDATE ... WHERE status = 'draft'` statements. `record_step_check` uses `SELECT ... FOR UPDATE` with `populate_existing=True` (row-level locking on PostgreSQL) plus a conditional `UPDATE attempts` write-lock guard on SQLite because SQLite ignores `FOR UPDATE` and uses database-wide `RESERVED` write locks, which serialize concurrent writes on SQLite.
