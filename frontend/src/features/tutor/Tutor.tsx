@@ -16,7 +16,7 @@ import {
 import { useLocale } from '../../i18n/locale'
 import { Dialog, Failure, Loading } from '../../components/shared/States'
 import { Unsaved } from '../../components/shared/Unsaved'
-import { fixtureMode } from '../../services/api/http'
+import { fixtureMode, randomId } from '../../services/api/http'
 import {
   study,
   scenario,
@@ -53,7 +53,7 @@ type Action = 'save' | 'check' | 'reveal' | 'submit' | 'linear' | 'quadratic'
 function Editor({ initial }: { initial: Attempt | undefined }) {
   const { t, lang } = useLocale()
   const cache = useQueryClient()
-  const [id] = useState(() => initial?.id ?? crypto.randomUUID())
+  const [id] = useState(() => initial?.id ?? randomId())
   const [saved, setSaved] = useState(initial)
   const [work, setWork] = useState<Work>(
     initial ?? { problem: '', lines: [''], task: null },
@@ -282,6 +282,17 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
               'Use one line per step. Press Enter to add a line.',
               'हर चरण नई पंक्ति में लिखें। पंक्ति जोड़ने के लिए Enter दबाएँ।',
             )}
+          </p>
+          <p className="text-sm muted">
+            {fixtureMode
+              ? t(
+                  'Fixture checker verifies the Linear and Quadratic samples; other steps are marked unverified.',
+                  'डेमो जाँच केवल रैखिक और द्विघात नमूने जाँचती है; अन्य चरण असत्यापित दिखेंगे।',
+                )
+              : t(
+                  'Supported algebraic and physics transforms are checked by the backend; unsupported steps are marked unverified.',
+                  'समर्थित गणित और भौतिकी चरण बैकएंड द्वारा जाँचे जाते हैं; असमर्थित चरण असत्यापित दिखेंगे।',
+                )}
           </p>
           <Lines
             readOnly={locked}

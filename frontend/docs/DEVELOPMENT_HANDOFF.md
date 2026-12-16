@@ -11,7 +11,7 @@ Base `138c788`, `feat/frontend`. Phase 0 assets and local work preserved. Phases
 
 ## Authoritative requirements coverage matrix
 
-Verified against the official **Hack4Hack Buildathon 1.0 Finale — PS-4 ("The Tutor That Refuses to Give the Answer")** PDF (page 6, accessed 16 Dec 2026). The Technical Handoff PDF and Buildathon Team Plan PDF remain inaccessible in this environment.
+Verified against the official **Hack4Hack Buildathon 1.0 Finale — PS-4 ("The Tutor That Refuses to Give the Answer")** PDF (page 6) and the **Buildathon 1.0 / Stark Visions / PS-4 Engineering Handoff & Team Plan** PDF (pages 1–3, accessed 16 Dec 2026).
 
 | Requirement / Capability                                             | Status                             | Details                                                                                                                                                  |
 | -------------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -19,6 +19,7 @@ Verified against the official **Hack4Hack Buildathon 1.0 Finale — PS-4 ("The T
 | Photo upload (desktop) & camera + upload (mobile)                    | Implemented & verified             | File validation (`JPEG/PNG/WebP <= 8 MB`), preview, cancel safety; camera not physically tested on Android                                               |
 | Problem & handwritten working extraction confirmation                | Fixture-tested only                | Explicit editable review + uncertain `<mark>` tokens (`Photo.tsx`); live `/api/tutor/extract` backend-dependent                                          |
 | Step-by-step check & first incorrect line + reason                   | Fixture-tested / Backend-dependent | `Lines.tsx` highlights `firstWrongLine`, shows `explanation` + `category`; live `POST /api/attempts/{id}/check` wired for documented `incorrect` payload |
+| Supported topics/transforms disclosure                               | Implemented & verified             | `Tutor.tsx` displays scope disclosure in both fixture mode (`Linear` and `Quadratic` samples) and live mode (`unsupported steps are marked unverified`)  |
 | Socratic hint ladder & backend-controlled answer reveal              | Fixture-tested / Backend-dependent | `Tutor.tsx` enforces `answerLocked`, never stores/unlocks answers locally; 3-attempt / hint-ladder rule enforced by backend                              |
 | Save, resume, unsaved guard & concurrency safety                     | Fixture-tested / Backend-dependent | Optimistic `version`, `Unsaved` router blocker, save/submit protected against edit-abort version desync                                                  |
 | Classrooms, codes, assignment drafts, preview & publish              | Fixture-tested / Backend-dependent | Manual creation/preview/publish verified; PDF/DOCX import honestly marked unavailable                                                                    |
@@ -37,9 +38,34 @@ Verified against the official **Hack4Hack Buildathon 1.0 Finale — PS-4 ("The T
   - Desktop: Performance `100`, Accessibility `100`, Best Practices `100`, SEO `92` (`FCP 0.4 s`, `LCP 0.5 s`, `CLS 0`, `TBT 10 ms`, `SI 0.9 s`).
   - Mobile: Performance `99`, Accessibility `100`, Best Practices `100`, SEO `92` (`FCP 1.6 s`, `LCP 1.9 s`, `CLS 0`, `TBT 10 ms`, `SI 1.9 s`).
 
-## Physical Android smoke-test checklist
+## Physical Android testing instructions (LAN & secure-context notes)
 
-Run on a real Android device (Chrome) against deployed/tunneled `vite --mode fixtures` or connected backend:
+Do **not** expose the local dev server publicly; use a trusted local Wi-Fi network or USB `adb reverse` only.
+
+### Option A — Trusted local Wi-Fi (LAN)
+
+1. Find the laptop's local IPv4 address on the trusted Wi-Fi (`ipconfig` in PowerShell, e.g. `192.168.1.42`).
+2. Start the frontend from `C:\AxiomArc\frontend`:
+   - Fixture mode (frontend-only review): `npx vite --mode fixtures --host 0.0.0.0 --port 5174 --strictPort`
+   - With local FastAPI backend on port `8000`: `npx vite --host 0.0.0.0 --port 5173 --strictPort` (keeps `/api` proxied to `http://127.0.0.1:8000`).
+3. Allow inbound TCP on the chosen port (`5174` or `5173`) in Windows Defender Firewall for the Private network profile if prompted.
+4. On the Android phone (same trusted Wi-Fi), open Chrome to `http://<LAPTOP-IP>:5174` (or `:5173`).
+
+### Option B — USB `adb reverse` (recommended for full Secure Context)
+
+1. Enable USB debugging on Android and connect via USB.
+2. Run `adb reverse tcp:5174 tcp:5174` (or `tcp:5173 tcp:5173`).
+3. Start `npm run dev:fixtures` (or `npm run dev`), then open `http://127.0.0.1:5174` in Android Chrome.
+
+### Camera & HTTPS / Secure-Context behavior
+
+- **Camera capture (`<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment">`)**: Uses the Android OS file/camera intent rather than `navigator.mediaDevices.getUserMedia()`, so native camera capture works on **both** `http://<LAN-IP>` and HTTPS/localhost (`http://127.0.0.1`). Any future switch to live WebRTC (`getUserMedia()`) would strictly require HTTPS or `localhost`.
+- **UUID generation (`randomId()`)**: Plain-HTTP LAN origins (`http://<LAN-IP>`) are non-secure contexts where `crypto.randomUUID()` is `undefined`. `src/services/api/http.ts` provides `randomId()` using `crypto.getRandomValues()` fallback so `Tutor` and `Assignments` work on both LAN HTTP and HTTPS/localhost.
+- **Clipboard (`navigator.clipboard.writeText`)**: Restricted to Secure Contexts (`https://` or `http://127.0.0.1`). Over plain-HTTP LAN, `Copy code` in `School.tsx` falls back to `"Select the code to copy manually."`; use Option B (`adb reverse`) or HTTPS when testing one-tap clipboard copy.
+
+### Physical Android smoke-test checklist
+
+Run on a real Android device (Chrome) against `vite --mode fixtures` or a connected backend:
 
 1. **Sign-in**: Open `/sign-in`, verify soft keyboard opens cleanly, toggle password visibility, sign in with student account, verify no horizontal scroll.
 2. **Language selection**: Complete first-login Hindi/English choice, reload tab, verify language and session persist.

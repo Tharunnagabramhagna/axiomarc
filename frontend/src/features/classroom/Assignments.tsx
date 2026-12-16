@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { ArrowRight, BookOpen, Plus } from 'lucide-react'
 import { useLocale } from '../../i18n/locale'
 import { classroomApi } from '../../services/api/classroom'
+import { randomId } from '../../services/api/http'
 import type { Assignment } from '../../services/api/school'
 import { Dialog, Failure } from '../../components/shared/States'
 import { Draft } from './Draft'
@@ -25,7 +26,7 @@ export function Assignments({ room, items, teacher }: Props) {
   function create() {
     setDraft({
       classId: room,
-      id: crypto.randomUUID(),
+      id: randomId(),
       title: '',
       questions: [''],
       version: 0,
