@@ -154,16 +154,18 @@ function WorkspaceShell() {
   }
 
   const allowed = student
-    ? ['/student', '/practice', '/classes', '/history', '/profile']
+    ? ['/student', '/practice', '/tutor', '/classes', '/history', '/profile']
     : ['/teacher', '/classes', '/assignments', '/insights', '/profile']
   const home = student ? '/student' : '/teacher'
   const path = location.pathname
   if (!allowed.includes(path)) return <Navigate replace to={home} />
+  const tutorRoute = path === '/practice' || path === '/tutor'
 
   const titles: Record<string, string> = {
     '/student': t('Overview', 'होम'),
     '/teacher': t('Overview', 'होम'),
     '/practice': t('Tutor workspace', 'अभ्यास कार्यक्षेत्र'),
+    '/tutor': t('Tutor workspace', 'अभ्यास कार्यक्षेत्र'),
     '/classes': t('Classes', 'कक्षाएँ'),
     '/history': t('History', 'इतिहास'),
     '/assignments': t('Assignments', 'असाइनमेंट'),
@@ -177,6 +179,7 @@ function WorkspaceShell() {
       title={titles[path] ?? 'AxiomArc'}
       signingOut={exit.isPending}
       onSignOut={() => exit.mutate()}
+      layout={tutorRoute ? 'conversation' : 'default'}
     >
       {path === '/profile' ? (
         <div className="flow" style={{ maxWidth: '600px' }}>
@@ -197,8 +200,8 @@ function WorkspaceShell() {
         <StudentOverview account={user} />
       ) : path === '/teacher' ? (
         <TeacherOverview account={user} />
-      ) : path === '/practice' ? (
-        <Tutor />
+      ) : tutorRoute ? (
+        <Tutor account={user} />
       ) : path === '/history' ? (
         <HistoryPage />
       ) : (

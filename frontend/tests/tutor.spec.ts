@@ -1,49 +1,76 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { signIn, capture } from './helpers'
+
 const button = (p: Page, name: string) =>
   p.getByRole('button', { name, exact: true })
+
 const image = {
   name: 'photo.png',
   mimeType: 'image/png',
   buffer: readFileSync('public/icons/favicon-192x192.png'),
 }
+
 test.beforeEach(async ({ page }) => {
   await signIn(page, 'student', '/practice')
 })
+
 test('photo cancel, invalid files, unreadable fixture and explicit correction', async ({
   page,
 }) => {
-  await expect(page.getByText('Upload Image')).toBeVisible()
-  await expect(page.getByText('Take Photo')).toBeHidden()
+  await capture(page, 'phase10-empty-desktop')
+  await expect(page.getByText('What are we learning today?')).toBeVisible()
+
+  await page.getByRole('button', { name: /Write working steps first/ }).click()
+  const line = page.getByLabel('Line 1', { exact: true })
+  await line.fill('Keep me')
+
+  const plus = page.getByRole('button', { name: 'Attach image or steps' })
+  await plus.click()
+  const menu = page.getByRole('menu', { name: 'Attachment options' })
+  await expect(menu.getByText('Upload Image')).toBeVisible()
+  await expect(menu.getByText('Take Photo')).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect(page.getByText('Take Photo')).toBeVisible()
-  const camera = page.locator('input[capture]')
+  await capture(page, 'phase10-empty-mobile')
+  await plus.click()
+  await expect(menu.getByText('Take Photo')).toBeVisible()
+  await capture(page, 'phase10-attach-menu-mobile')
+
+  const camera = menu.locator('input[capture]')
   const changes: string[] = []
   page.on('request', (req) => {
     if (/(__fixtures\/(save|check|submit))/.test(req.url()))
       changes.push(req.url())
   })
-  const line = page.getByLabel('Line 1', { exact: true })
-  await line.fill('Keep me')
+
   await camera.dispatchEvent('cancel')
   await camera.setInputFiles({ ...image, buffer: Buffer.from('invalid') })
   await expect(page.getByRole('alert')).toContainText('valid JPEG')
-  await camera.setInputFiles({ ...image, name: 'blur.png' })
+  await plus.click()
+  await menu
+    .locator('input[capture]')
+    .setInputFiles({ ...image, name: 'blur.png' })
   await button(page, 'Extract text').click()
   await expect(page.getByRole('alert')).toContainText('clearer')
   await page.keyboard.press('Escape')
   await expect(line).toHaveValue('Keep me')
-  await camera.setInputFiles(image)
+
+  await plus.click()
+  await menu.locator('input[capture]').setInputFiles(image)
   await button(page, 'Extract text').click()
   await expect(page.locator('mark')).toHaveText('1l')
-  await expect(button(page, 'Check steps')).toBeDisabled()
+  await expect(button(page, 'Check steps')).toHaveCount(0)
   await page.getByLabel('Extracted problem').fill('2x+3=11')
   await button(page, 'Confirm text').click()
   await expect(page.locator('.question p')).toHaveText('2x+3=11')
+  await expect(button(page, 'Check steps')).toBeEnabled()
   await expect(line).toHaveValue('Keep me')
   expect(changes).toEqual([])
 })
+
 test('sign error and correction, language, unsupported, unsaved guard, save and resume', async ({
   page,
 }) => {
@@ -78,6 +105,7 @@ test('sign error and correction, language, unsupported, unsaved guard, save and 
     .click()
   await expect(second).toHaveValue('2x=8')
 })
+
 test('quadratic sample, denied and authorized reveal, editing relocks', async ({
   page,
 }) => {
@@ -102,6 +130,7 @@ test('quadratic sample, denied and authorized reveal, editing relocks', async ({
   await button(page, 'Check steps').click()
   await expect(page.getByText('These steps check out.')).toBeVisible()
 })
+
 test('no stale feedback, save retry and malformed response rejected', async ({
   page,
 }) => {
@@ -130,6 +159,7 @@ test('no stale feedback, save retry and malformed response rejected', async ({
   await expect(page.locator('.wrong')).toHaveCount(0)
   await expect(button(page, 'Answer locked')).toBeDisabled()
 })
+
 test('editing during in-flight save preserves version sync without conflict', async ({
   page,
 }) => {
@@ -145,12 +175,30 @@ test('editing during in-flight save preserves version sync without conflict', as
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
-test('phase 7 symbol toolbar insertion, student overview, and history filter', async ({
+
+test('phase 7 and 10 composer step entry, symbol insertion, no top clipping, and history', async ({
   page,
 }) => {
+  await page.getByLabel('Type or paste your problem').fill('x² + 3 = 0')
+  await button(page, 'Confirm problem').click()
+
+  // Verify session header sits completely below the topbar with zero clipping
+  const overlap = await page.evaluate(() => {
+    const topbar = document
+      .querySelector('.app-topbar')
+      ?.getBoundingClientRect()
+    const heading = document
+      .querySelector('.tutor-session-title')
+      ?.getBoundingClientRect()
+    if (!topbar || !heading) return true
+    return heading.top < topbar.bottom - 1
+  })
+  expect(overlap).toBe(false)
+
   await expect(
-    page.getByText(/Confirm your problem statement first/),
+    page.getByText(/Enter at least one non-empty step/),
   ).toBeVisible()
+
   const line1 = page.getByLabel('Line 1', { exact: true })
   await line1.fill('x + 3 = 0')
   await line1.focus()
@@ -160,10 +208,16 @@ test('phase 7 symbol toolbar insertion, student overview, and history filter', a
   })
   await page.getByRole('button', { name: 'Insert ²' }).click()
   await expect(line1).toHaveValue('x² + 3 = 0')
-  await capture(page, 'phase7-tutor-workspace')
 
-  await page.getByLabel('Type or paste your problem').fill('x² + 3 = 0')
-  await button(page, 'Confirm problem').click()
+  // Test persistent composer adding a next working step via Enter
+  const stepBox = page.getByLabel('Add next working step')
+  await stepBox.fill('x² = -3')
+  await stepBox.press('Enter')
+  await expect(page.getByLabel('Line 2', { exact: true })).toHaveValue(
+    'x² = -3',
+  )
+  await capture(page, 'phase10-conversation-desktop')
+
   await button(page, 'Save').click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
 

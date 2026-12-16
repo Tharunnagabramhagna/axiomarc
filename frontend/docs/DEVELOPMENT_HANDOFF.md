@@ -126,6 +126,16 @@ Run on a real Android device (Chrome) against `vite --mode fixtures` or a connec
 - **Production build & verification**: `npm run format:check`, `npm run typecheck`, `npm run lint`, `npm run build` (`dist/assets/index-*.js` `347.83 kB` / `110.85 kB` gzip; `Workspace-*.js` `153.47 kB` / `43.89 kB` gzip), and `npm test` (`16 / 16` Playwright tests) all passed cleanly. Verified `dist/` contains zero fixture credential strings or `/__fixtures` routes.
 - **Physical Android testing**: **Not verified on physical hardware** (Playwright mobile viewports and emulation only). Physical Android camera capture and LAN testing remain pending manual device execution.
 
+## Phase 10 · Genuine Conversational Tutor Workspace
+
+- **Shell & top-clipping fix (`App.tsx`, `globals.css`, `Shell.tsx`, `shell.css`, `Workspace.tsx`)**: Replaced sticky topbar + `100dvh` window-scroll layout with `.app-root:has(.app-shell)` viewport lock (`height: 100dvh; overflow: hidden`) so `.demo-bar` and `.app-topbar` sit cleanly in flex flow above `.workspace-main` — eliminating top heading clipping. Added `layout="conversation"` mode supporting `/practice` and `/tutor`, plus active `?resume=` sidebar indicator.
+- **Conversational tutor & composer (`Tutor.tsx`, `Lines.tsx`, `Photo.tsx`, `tutor.css`)**:
+  - Replaced stacked Problem / Your Working cards with an independently scrollable learning conversation thread (`tutor-thread`) + persistent bottom composer (`tutor-composer-dock`).
+  - Added personalized empty conversation state (`Welcome back, {name}`, `What are we learning today?`, animated brand mark halo, interactive starter chips, and compact resume pill).
+  - Built an interactive circular `+` attachment menu popover (`Upload Image` on desktop; `Take Photo` + `Upload Image` on mobile; animated entry, keyboard Arrow/Escape handling, outside-click dismissal) preserving explicit extraction confirmation and camera cancellation safety.
+  - Added auto-expanding multiline step/problem composer (`Enter` adds step / confirms problem, `Shift+Enter` newline), cursor-preserving math symbol toolbar, `Scroll to latest` control, and inline AxiomArc avatar tutor responses without inventing client-side verification or reveal bypasses.
+- Verified `format:check`, `typecheck`, `lint`, `build`, and `16 / 16` Playwright tests passing.
+
 ## Outstanding backend blockers / next action
 
 - Live FastAPI backend on port `8000` is unavailable locally (`origin/feat/backend` currently relies on in-memory storage + placeholder `X-User-Id`/`X-User-Role` headers and lacks `/api/auth/*`, `/api/me`, `/api/classes`, and `/api/assignments*`); production sign-in and self-registration remain intentionally disabled and fixture routes are stripped from `dist/`.

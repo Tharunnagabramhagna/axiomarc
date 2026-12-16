@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, NavLink } from 'react-router'
+import { Link, NavLink, useLocation } from 'react-router'
 import {
   BookOpen,
   ChartColumn,
@@ -40,15 +40,19 @@ export function Shell({
   title,
   signingOut,
   onSignOut,
+  layout = 'default',
   children,
 }: {
   account: Account
   title: string
   signingOut: boolean
   onSignOut: () => void
+  layout?: 'default' | 'conversation'
   children: ReactNode
 }) {
   const { t, dark } = useLocale()
+  const location = useLocation()
+  const activeResume = new URLSearchParams(location.search).get('resume')
   const [collapsed, setCollapsed] = useState(readSidebarPref)
   const [mobileOpen, setMobileOpen] = useState(false)
   const drawerRef = useRef<HTMLElement>(null)
@@ -115,9 +119,9 @@ export function Shell({
         { to: '/insights', icon: ChartColumn, label: t('Insights', 'विश्लेषण') },
       ]
 
-  const recentPrivate = (privateHistory.data ?? []).slice(0, 4)
-  const recentAssigned = (classHistory.data ?? []).slice(0, 4)
-  const teacherRooms = (schoolData.data?.rooms ?? []).slice(0, 4)
+  const recentPrivate = (privateHistory.data ?? []).slice(0, 5)
+  const recentAssigned = (classHistory.data ?? []).slice(0, 5)
+  const teacherRooms = (schoolData.data?.rooms ?? []).slice(0, 5)
 
   function renderNavBody(isMobile: boolean) {
     const showExpanded = isMobile || !collapsed
@@ -162,7 +166,11 @@ export function Shell({
                 to={to}
                 onClick={closeMobile}
                 className={({ isActive }) =>
-                  'sidebar-link' + (isActive ? ' active' : '')
+                  'sidebar-link' +
+                  (isActive ||
+                  (to === '/practice' && location.pathname === '/tutor')
+                    ? ' active'
+                    : '')
                 }
                 aria-label={!showExpanded ? label : undefined}
                 data-tip={!showExpanded ? label : undefined}
@@ -178,19 +186,23 @@ export function Shell({
               <span className="sidebar-label">
                 {t('Recent practice', 'हाल का अभ्यास')}
               </span>
-              {recentPrivate.map((row) => (
-                <Link
-                  key={row.id}
-                  to={'/practice?resume=' + encodeURIComponent(row.id)}
-                  onClick={closeMobile}
-                  className="sidebar-recent"
-                >
-                  <span className="sidebar-recent-title">{row.problem}</span>
-                  <span className="sidebar-recent-meta">
-                    {t('Resume', 'खोलें')}
-                  </span>
-                </Link>
-              ))}
+              {recentPrivate.map((row) => {
+                const isCurrent = activeResume === row.id
+                return (
+                  <Link
+                    key={row.id}
+                    to={'/practice?resume=' + encodeURIComponent(row.id)}
+                    onClick={closeMobile}
+                    aria-current={isCurrent ? 'page' : undefined}
+                    className={'sidebar-recent' + (isCurrent ? ' active' : '')}
+                  >
+                    <span className="sidebar-recent-title">{row.problem}</span>
+                    <span className="sidebar-recent-meta">
+                      {isCurrent ? t('Open', 'खुला') : t('Resume', 'खोलें')}
+                    </span>
+                  </Link>
+                )
+              })}
             </div>
           )}
 
@@ -199,19 +211,23 @@ export function Shell({
               <span className="sidebar-label">
                 {t('Class assignments', 'कक्षा असाइनमेंट')}
               </span>
-              {recentAssigned.map((row) => (
-                <Link
-                  key={row.id}
-                  to={'/practice?resume=' + encodeURIComponent(row.id)}
-                  onClick={closeMobile}
-                  className="sidebar-recent"
-                >
-                  <span className="sidebar-recent-title">{row.problem}</span>
-                  <span className="sidebar-recent-meta">
-                    {row.submitted ? t('Done', 'जमा') : t('Saved', 'सहेजा')}
-                  </span>
-                </Link>
-              ))}
+              {recentAssigned.map((row) => {
+                const isCurrent = activeResume === row.id
+                return (
+                  <Link
+                    key={row.id}
+                    to={'/practice?resume=' + encodeURIComponent(row.id)}
+                    onClick={closeMobile}
+                    aria-current={isCurrent ? 'page' : undefined}
+                    className={'sidebar-recent' + (isCurrent ? ' active' : '')}
+                  >
+                    <span className="sidebar-recent-title">{row.problem}</span>
+                    <span className="sidebar-recent-meta">
+                      {row.submitted ? t('Done', 'जमा') : t('Saved', 'सहेजा')}
+                    </span>
+                  </Link>
+                )
+              })}
             </div>
           )}
 
@@ -344,7 +360,13 @@ export function Shell({
           </div>
         </header>
 
-        <main className="workspace-main" id="main">
+        <main
+          className={
+            'workspace-main' +
+            (layout === 'conversation' ? ' conversation-main' : '')
+          }
+          id="main"
+        >
           {children}
         </main>
       </div>

@@ -12,7 +12,7 @@ const GetStarted = lazy(() => import('../features/public/GetStarted'))
 function Page() {
   const { t } = useLocale()
   return (
-    <>
+    <div className="app-root">
       {fixtureMode && (
         <div className="demo-bar">
           {t(
@@ -27,7 +27,7 @@ function Page() {
       <Suspense fallback={<Loading />}>
         <Outlet />
       </Suspense>
-    </>
+    </div>
   )
 }
 function ErrorPage() {

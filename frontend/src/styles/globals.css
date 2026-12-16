@@ -38,8 +38,10 @@
   --shadow-dialog: 0 24px 48px -12px rgb(15 21 53 / 22%);
   --focus-ring: 3px solid;
   --duration-fast: 150ms;
-  --duration-normal: 220ms;
+  --duration-normal: 240ms;
+  --duration-slow: 420ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 [data-theme='dark'] {
@@ -72,6 +74,19 @@
 
 body {
   font: var(--text-body) / 1.5 var(--font-body);
+}
+
+.app-root {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+.app-root:has(.app-shell) {
+  height: 100dvh;
+  overflow: hidden;
+}
+.demo-bar {
+  flex: none;
 }
 
 :focus-visible {

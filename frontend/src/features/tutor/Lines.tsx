@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import { CircleAlert, Lightbulb, Plus, Trash2 } from 'lucide-react'
+import { BrandLogo } from '../../components/shared/BrandLogo'
 import { useLocale } from '../../i18n/locale'
 import type { Feedback } from '../../services/api/study'
 
@@ -99,18 +100,23 @@ export function Lines({
               </div>
               {wrong && (
                 <div className="hint" id="hint" role="status">
-                  <strong className="error row">
-                    <CircleAlert />
-                    {t('Revisit line ', 'पंक्ति जाँचें ')}
-                    {i + 1}
-                    {feedback.category
-                      ? ' · ' + categoryLabel(feedback.category, t)
-                      : ''}
-                  </strong>
+                  <div className="tutor-turn-badge">
+                    <span className="tutor-avatar" aria-hidden="true">
+                      <BrandLogo variant="mark" alt="" />
+                    </span>
+                    <strong className="error row">
+                      <CircleAlert />
+                      {t('Revisit line ', 'पंक्ति जाँचें ')}
+                      {i + 1}
+                      {feedback.category
+                        ? ' · ' + categoryLabel(feedback.category, t)
+                        : ''}
+                    </strong>
+                  </div>
                   {feedback.explanation && <p>{feedback.explanation}</p>}
                   <div className="row">
                     <Lightbulb />
-                    {feedback.hint}
+                    <span>{feedback.hint}</span>
                   </div>
                 </div>
               )}
