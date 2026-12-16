@@ -5,12 +5,12 @@ from collections import OrderedDict
 import hashlib
 import json
 import logging
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from backend.core.config import Settings
 from backend.schemas.tutor import (
@@ -37,6 +37,21 @@ _EXTRACTION_PROMPT = (
 )
 
 _MAX_CACHE_ENTRIES = 64
+
+
+class _WireUncertainSpan(BaseModel):
+    line: int
+    text: str
+    reason: str | None = None
+
+
+class _WireExtractionSchema(BaseModel):
+    problemText: str
+    equations: list[str]
+    lines: list[str]
+    uncertainSpans: list[_WireUncertainSpan]
+    readable: bool
+    confidence: Literal["high", "medium", "low"]
 
 
 def _unavailable_response(reason: str) -> TutorExtractResponse:
@@ -112,7 +127,7 @@ class TutorService:
             ],
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
-                response_schema=GeminiExtractionPayload,
+                response_schema=_WireExtractionSchema,
                 temperature=0.0,
             ),
         )
@@ -198,10 +213,23 @@ class TutorService:
             if _is_unavailable_error(exc):
                 logger.warning("Gemini service unavailable (503/capacity).")
                 return _unavailable_response("service_unavailable")
-            logger.warning("Gemini API error: %s", type(exc).__name__)
+            code = getattr(exc, "code", None)
+            status_str = getattr(exc, "status", None)
+            logger.warning(
+                "Gemini API error: code=%s status=%s message=%s",
+                code,
+                status_str,
+                str(exc)[:200],
+            )
+            if code in (401, 403):
+                return _unavailable_response("invalid_api_key")
             return _unavailable_response("api_error")
         except Exception as exc:
-            logger.warning("Unexpected Gemini extraction error: %s", type(exc).__name__)
+            logger.warning(
+                "Unexpected Gemini extraction error: %s: %s",
+                type(exc).__name__,
+                str(exc)[:200],
+            )
             return _unavailable_response("api_error")
 
         result = self._parse_and_validate(raw_text)
