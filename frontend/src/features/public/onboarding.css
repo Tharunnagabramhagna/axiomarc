@@ -1,0 +1,274 @@
+.onboarding-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+}
+.onboarding-head {
+  height: 76px;
+  width: min(90%, 1120px);
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.onboarding-main {
+  flex: 1;
+  width: min(90%, 1040px);
+  margin-inline: auto;
+  display: grid;
+  place-items: center;
+  padding-block: 24px 56px;
+}
+.intro-stage {
+  width: min(100%, 640px);
+  display: grid;
+  gap: 22px;
+  padding: clamp(24px, 4vw, 38px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  box-shadow: var(--shadow-panel);
+  position: relative;
+  overflow: hidden;
+}
+.intro-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.intro-mark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 760;
+  color: var(--text);
+  animation: introFadeUp 360ms var(--ease-out) both;
+}
+.intro-mark img {
+  width: 34px;
+  height: 34px;
+}
+.intro-visual {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 22px;
+  align-items: center;
+}
+.intro-svg {
+  width: 100%;
+  height: auto;
+}
+.intro-step {
+  opacity: 0;
+  transform: translateY(8px);
+  animation: introFadeUp 380ms var(--ease-out) forwards;
+}
+.intro-step-1 {
+  animation-delay: 140ms;
+}
+.intro-step-2 {
+  animation-delay: 300ms;
+}
+.intro-step-3 {
+  animation-delay: 460ms;
+}
+.intro-arc {
+  stroke-dasharray: 220;
+  stroke-dashoffset: 220;
+  animation: drawArc 680ms var(--ease-out) 240ms forwards;
+}
+.intro-lines {
+  display: grid;
+  gap: 8px;
+}
+.intro-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 0.96rem;
+  opacity: 0;
+  transform: translateY(6px);
+  animation: introFadeUp 340ms var(--ease-out) forwards;
+}
+.intro-line-1 {
+  animation-delay: 560ms;
+}
+.intro-line-2 {
+  animation-delay: 760ms;
+}
+.intro-line-3 {
+  animation-delay: 980ms;
+  animation-name: introLineError;
+}
+.intro-line-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.75rem;
+  font-weight: 750;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex: none;
+}
+.intro-line-3 .intro-line-num {
+  background: var(--error-soft);
+  color: var(--error);
+}
+.intro-hint-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 660;
+  opacity: 0;
+  animation: introFadeUp 380ms var(--ease-out) 1280ms forwards;
+}
+@keyframes drawArc {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes introFadeUp {
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes introLineError {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    border-color: color-mix(in srgb, var(--error) 45%, var(--border));
+    background: var(--error-soft);
+  }
+}
+
+.role-wrap {
+  width: 100%;
+  display: grid;
+  gap: 28px;
+  animation: introFadeUp 260ms var(--ease-out) both;
+}
+.role-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+}
+.role-head-copy {
+  display: grid;
+  gap: 6px;
+  max-width: 38rem;
+}
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+.role-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+  padding: clamp(22px, 3vw, 32px);
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-panel);
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+.role-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  transform: translateY(-2px);
+}
+.role-card-student {
+  background: linear-gradient(
+    160deg,
+    var(--surface) 50%,
+    var(--accent-soft) 150%
+  );
+}
+.role-card-teacher {
+  background: linear-gradient(
+    160deg,
+    var(--surface) 50%,
+    var(--surface-subtle) 140%
+  );
+}
+.role-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.role-list {
+  display: grid;
+  gap: 10px;
+  font-size: 0.93rem;
+  color: var(--text-secondary);
+}
+.role-list li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.role-list svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+.role-note {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+@media (max-width: 720px) {
+  .intro-visual,
+  .role-grid {
+    grid-template-columns: 1fr;
+  }
+  .intro-svg {
+    max-width: 140px;
+    margin-inline: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .intro-mark,
+  .intro-step,
+  .intro-arc,
+  .intro-line,
+  .intro-hint-pill,
+  .role-wrap,
+  .role-card {
+    animation: none;
+    transition: none;
+    opacity: 1;
+    transform: none;
+    stroke-dashoffset: 0;
+  }
+}

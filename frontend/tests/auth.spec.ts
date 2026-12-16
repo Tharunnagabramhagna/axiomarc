@@ -48,3 +48,38 @@ test('mobile landing and navigation', async ({ page }) => {
   await expect(page.getByText('Set an assignment')).toBeVisible()
   await capture(page, 'public-mobile')
 })
+test('get started intro skip, role selection, honest signup, and server-authoritative role', async ({
+  page,
+}) => {
+  await page.goto('/get-started')
+  const skip = page.getByRole('button', { name: 'Skip intro' })
+  if (await skip.isVisible()) await skip.click()
+  await expect(page.getByText('How will you use AxiomArc?')).toBeVisible()
+  await capture(page, 'phase6-role-selection')
+
+  await page.getByRole('link', { name: 'Continue as Teacher' }).click()
+  await expect(page).toHaveURL(/\/teacher\/sign-in$/)
+  await expect(
+    page.getByRole('heading', { name: 'Teacher sign in' }),
+  ).toBeVisible()
+  await capture(page, 'phase6-teacher-signin')
+
+  await page.getByRole('tab', { name: 'Create account' }).click()
+  await expect(page).toHaveURL(/\/teacher\/sign-up$/)
+  await expect(
+    page.getByRole('button', { name: 'Registration unavailable' }),
+  ).toBeDisabled()
+  await expect(
+    page.getByText(/Account creation is not connected yet/),
+  ).toBeVisible()
+  await capture(page, 'phase6-teacher-signup')
+
+  // Role selection is navigation intent only: student account on teacher sign-in routes to /student
+  await page.getByRole('tab', { name: 'Sign in' }).click()
+  await page.getByLabel('Email').fill('student@example.test')
+  await page.getByLabel('Password', { exact: true }).fill('learn-demo')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  const cont = page.getByRole('button', { name: 'Continue' })
+  if (await cont.count()) await cont.click()
+  await expect(page).toHaveURL(/\/student$/)
+})

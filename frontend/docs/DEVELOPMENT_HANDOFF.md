@@ -88,6 +88,14 @@ Run on a real Android device (Chrome) against `vite --mode fixtures` or a connec
   - Accessible mobile slide-out drawer (`<= 900px`) with backdrop, `Escape` key handler, body scroll lock, focus return, and auto-close on navigation.
 - Added Phase 5 regression coverage in `tests/hardening.spec.ts` (`13 / 13` Playwright tests passing).
 
+## Phase 6 · Flagship Landing, Cinematic Onboarding & Role-Separated Auth
+
+- Redesigned `src/features/public/Landing.tsx` (+ `landing.css`) preserving `steps.svg` and `Understand every step.`, adding interactive `Quadratic`/`Linear` first-wrong-step preview with bilingual Socratic hint toggle, Teacher insights preview (`Suppressed` indicator), and prominent `/get-started` CTA without fabricated stats or claims.
+- Built `/get-started` (`src/features/public/GetStarted.tsx` + `onboarding.css`) with a lightweight ~2.1s SVG+CSS intro sequence (brand mark, drawing arc, ascending steps, numbered working, line 3 error highlight, Socratic hint pill), `Skip intro`, `prefers-reduced-motion` skip, returning-session skip (`sessionStorage`), and Student/Teacher role selection cards.
+- Built split-screen Student/Teacher auth (`src/app/Auth.tsx` + `auth.css`) supporting `/student/sign-in`, `/student/sign-up`, `/teacher/sign-in`, `/teacher/sign-up`, and `/sign-in` compatibility with floating Sign-in/Create-account tabs, honest backend-unavailable registration state, fixture-only demo credentials, and server-authoritative role routing.
+- Refined first-login language onboarding card in `src/app/Workspace.tsx`.
+- Verified `14 / 14` Playwright tests (including axe-core scans across `/get-started`, `/student/sign-in`, `/student/sign-up`) and clean production build.
+
 ## Outstanding backend blockers / next action
 
 - Live FastAPI backend on port `8000` is unavailable; production sign-in remains intentionally disabled and fixture routes are stripped from `dist/`.

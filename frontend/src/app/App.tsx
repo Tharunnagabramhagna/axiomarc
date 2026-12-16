@@ -7,6 +7,7 @@ import { Loading } from '../components/shared/States'
 import { Landing } from '../features/public/Landing'
 
 const Workspace = lazy(() => import('./Workspace'))
+const GetStarted = lazy(() => import('../features/public/GetStarted'))
 
 function Page() {
   const { t } = useLocale()
@@ -44,6 +45,7 @@ const router = createBrowserRouter([
     errorElement: <ErrorPage />,
     children: [
       { path: '/', element: <Landing /> },
+      { path: '/get-started', element: <GetStarted /> },
       { path: '*', element: <Workspace /> },
     ],
   },

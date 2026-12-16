@@ -45,6 +45,16 @@ test('accessibility scans across routes in light and dark themes', async ({
   await assertAccessible(page, 'sign-in-light')
   await capture(page, 'sign-in-light')
 
+  await page.goto('/get-started')
+  const skip = page.getByRole('button', { name: 'Skip intro' })
+  if (await skip.isVisible()) await skip.click()
+  await assertAccessible(page, 'get-started-roles-light')
+  await page.goto('/student/sign-in')
+  await assertAccessible(page, 'student-signin-light')
+  await capture(page, 'phase6-student-signin')
+  await page.goto('/student/sign-up')
+  await assertAccessible(page, 'student-signup-light')
+
   await signIn(page, 'student', '/practice')
   await page.getByRole('button', { name: 'Quadratic', exact: true }).click()
   await page.getByRole('button', { name: 'Check steps', exact: true }).click()

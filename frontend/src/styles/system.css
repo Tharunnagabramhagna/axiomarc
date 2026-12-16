@@ -229,15 +229,13 @@ a.ghost:hover {
   font-size: clamp(0.8rem, 2vw, 0.92rem);
   border-radius: 9px;
   white-space: nowrap;
-  transition:
-    background-color var(--duration-fast) var(--ease-out),
-    color var(--duration-fast) var(--ease-out),
-    box-shadow var(--duration-fast) var(--ease-out);
+  transition: box-shadow var(--duration-fast) var(--ease-out);
 }
-.segments button:hover:not([aria-pressed='true']) {
+.segments button:hover:not([aria-pressed='true']):not([aria-selected='true']) {
   color: var(--text);
 }
-.segments button[aria-pressed='true'] {
+.segments button[aria-pressed='true'],
+.segments button[aria-selected='true'] {
   color: var(--accent);
   background: var(--surface);
   box-shadow: var(--shadow-sm);

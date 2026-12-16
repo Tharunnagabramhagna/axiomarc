@@ -6,28 +6,20 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Link, Navigate, useLocation, useNavigate } from 'react-router'
-import {
-  AlertCircle,
-  ArrowRight,
-  Eye,
-  EyeOff,
-  Info,
-  LogOut,
-} from 'lucide-react'
+import { Navigate, useLocation, useNavigate } from 'react-router'
+import { LogOut } from 'lucide-react'
 import { HomeLogo, Tools } from '../components/shared/Tools'
 import { Shell } from '../components/shared/Shell'
 import { Loading, Failure, PageHeader } from '../components/shared/States'
 import { useLocale } from '../i18n/locale'
 import {
   session,
-  login,
   logout,
   setLanguage,
   type Account,
   type Language,
 } from '../services/api/session'
-import { fixtureMode } from '../services/api/http'
+import { AuthScreen, type AuthIntent, type AuthMode } from './Auth'
 
 const School = lazy(() => import('../features/classroom/School'))
 const Tutor = lazy(() => import('../features/tutor/Tutor'))
@@ -45,6 +37,22 @@ export default function Workspace() {
       <WorkspaceShell />
     </QueryClientProvider>
   )
+}
+
+function authRoute(pathname: string): { intent: AuthIntent; mode: AuthMode } {
+  if (pathname === '/student/sign-up') {
+    return { intent: 'student', mode: 'signup' }
+  }
+  if (pathname === '/teacher/sign-up') {
+    return { intent: 'teacher', mode: 'signup' }
+  }
+  if (pathname === '/student/sign-in') {
+    return { intent: 'student', mode: 'signin' }
+  }
+  if (pathname === '/teacher/sign-in') {
+    return { intent: 'teacher', mode: 'signin' }
+  }
+  return { intent: 'general', mode: 'signin' }
 }
 
 function WorkspaceShell() {
@@ -90,32 +98,40 @@ function WorkspaceShell() {
     cache.setQueryData(['session'], account)
   }
   if (isPending) return <Loading />
-  if (!user)
+  if (!user) {
+    const { intent, mode } = authRoute(location.pathname)
     return (
-      <>
-        <header className="wrap row spread auth-head">
-          <HomeLogo />
-          <Tools />
-        </header>
-        <main id="main" className="auth narrow panel">
-          <SignIn accept={accept} expired={expired} />
-          {error && <Failure error={error} retry={refetch} />}
-        </main>
-      </>
+      <AuthScreen
+        intent={intent}
+        mode={mode}
+        expired={expired}
+        sessionError={error}
+        onRetrySession={() => {
+          void refetch()
+        }}
+        accept={accept}
+      />
     )
+  }
 
   const student = user.role === 'student'
   if (!user.language) {
     return (
-      <div className="workspace">
+      <div className="auth-screen workspace">
         <header className="wrap row spread auth-head">
           <HomeLogo />
           <Tools />
         </header>
         <main className="workspace-main" id="main">
-          <div className="panel narrow flow">
-            <h1>{t('Choose your language', 'अपनी भाषा चुनें')}</h1>
-            <p>{student ? t('Student', 'छात्र') : t('Teacher', 'शिक्षक')}</p>
+          <div className="panel lang-onboarding flow">
+            <PageHeader
+              eyebrow={student ? t('Student', 'छात्र') : t('Teacher', 'शिक्षक')}
+              title={t('Choose your language', 'अपनी भाषा चुनें')}
+              subtitle={t(
+                'Pick the language for interface labels and guided hints. You can switch anytime without losing work.',
+                'संकेत और इंटरफ़ेस के लिए भाषा चुनें। आप काम खोए बिना कभी भी भाषा बदल सकते हैं।',
+              )}
+            />
             <Preferences account={user} accept={accept} />
             <Failure error={exit.error} />
             <button
@@ -181,148 +197,6 @@ function WorkspaceShell() {
         <School account={user} />
       )}
     </Shell>
-  )
-}
-
-function SignIn({
-  accept,
-  expired,
-}: {
-  accept: (user: Account) => void
-  expired: boolean
-}) {
-  const { t } = useLocale()
-  const [visible, setVisible] = useState(false)
-  const [validation, setValidation] = useState('')
-  const auth = useMutation({
-    mutationFn: (form: FormData) =>
-      login(String(form.get('email')).trim(), String(form.get('password'))),
-    onSuccess: accept,
-    gcTime: 0,
-  })
-  return (
-    <form
-      className="flow"
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (auth.isPending) return
-        const form = e.currentTarget
-        const invalid = form.querySelector<HTMLInputElement>('input:invalid')
-        auth.reset()
-        if (invalid) {
-          setValidation(
-            invalid.name === 'email'
-              ? t('Enter a valid email address.', 'सही ईमेल लिखें।')
-              : t('Enter your password.', 'अपना पासवर्ड लिखें।'),
-          )
-          invalid.focus()
-          return
-        }
-        setValidation('')
-        auth.mutate(new FormData(form))
-      }}
-    >
-      <div className="auth-intro">
-        <h1>{t('Sign in', 'साइन इन')}</h1>
-        <p>
-          {t(
-            'Continue to your AxiomArc learning workspace.',
-            'अपने AxiomArc कार्यक्षेत्र में जाने के लिए साइन इन करें।',
-          )}
-        </p>
-      </div>
-      {expired && (
-        <div className="notice error" role="alert">
-          <AlertCircle />
-          <span>
-            {t(
-              'Session expired. Sign in to continue.',
-              'सत्र समाप्त। जारी रखने के लिए साइन इन करें।',
-            )}
-          </span>
-        </div>
-      )}
-      {fixtureMode ? (
-        <div className="notice demo-card">
-          <Info />
-          <div className="demo-accounts">
-            <strong>{t('Demo accounts', 'डेमो खाते')}</strong>
-            <span>
-              {t('Student', 'छात्र')} · <code>student@example.test</code>
-            </span>
-            <span>
-              {t('Teacher', 'शिक्षक')} · <code>teacher@example.test</code>
-            </span>
-            <span>
-              {t('Password', 'पासवर्ड')} · <code>learn-demo</code>
-            </span>
-          </div>
-        </div>
-      ) : (
-        <div className="notice">
-          <Info />
-          <span>
-            {t(
-              'School sign-in is not connected yet. Do not enter a real password.',
-              'स्कूल की साइन इन सेवा जुड़ी नहीं है। असली पासवर्ड न डालें।',
-            )}
-          </span>
-        </div>
-      )}
-      <label>
-        {t('Email', 'ईमेल')}
-        <input
-          required
-          name="email"
-          type="email"
-          autoComplete="username"
-          placeholder="name@school.edu"
-          disabled={!fixtureMode}
-        />
-      </label>
-      <div>
-        <label htmlFor="password">{t('Password', 'पासवर्ड')}</label>
-        <div className="password">
-          <input
-            id="password"
-            name="password"
-            required
-            type={visible ? 'text' : 'password'}
-            autoComplete="current-password"
-            disabled={!fixtureMode}
-          />
-          <button
-            type="button"
-            className="icon"
-            disabled={!fixtureMode}
-            aria-label={
-              visible
-                ? t('Hide password', 'पासवर्ड छिपाएँ')
-                : t('Show password', 'पासवर्ड दिखाएँ')
-            }
-            onClick={() => setVisible(!visible)}
-          >
-            {visible ? <EyeOff /> : <Eye />}
-          </button>
-        </div>
-      </div>
-      {validation && (
-        <p role="alert" className="error">
-          {validation}
-        </p>
-      )}
-      <Failure error={auth.error} />
-      <button className="btn primary" disabled={auth.isPending || !fixtureMode}>
-        {auth.isPending
-          ? t('Signing in…', 'प्रतीक्षा करें…')
-          : t('Sign in', 'साइन इन')}
-        <ArrowRight />
-      </button>
-      <Link className="link" to="/">
-        {t('Back to home', 'होम पर लौटें')}
-      </Link>
-    </form>
   )
 }
 
