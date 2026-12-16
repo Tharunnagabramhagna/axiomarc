@@ -78,6 +78,16 @@ Run on a real Android device (Chrome) against `vite --mode fixtures` or a connec
 9. **Save and resume**: Tap `Save`, navigate to `History`, tap `Resume`, verify saved lines and problem restore intact across theme and language switches.
 10. **Assignment submission**: Join a class by code, open a published question, save and submit work; verify submission locks editing (`readOnly`) and appears in `Assignments` history (not `Private practice`).
 
+## Phase 5 · Flagship Design System & Collapsible Workspace Shell
+
+- Updated `src/styles/globals.css` and `src/styles/system.css` with refined light/dark surface hierarchy, elevation, motion tokens, accessible `--text-muted` contrast (`#57627f`), `.badge`, `.empty-state`, `.skeleton`, and `.page-header` primitives.
+- Added `Skeleton`, `EmptyState`, and `PageHeader` in `src/components/shared/States.tsx`.
+- Built ChatGPT-inspired `Shell` (`src/components/shared/Shell.tsx` + `shell.css`) with:
+  - Collapsible desktop sidebar (`268px` expanded / `72px` collapsed, persisted in `localStorage` under `axiomarc.sidebar`) with `New practice` / `Assignments` CTA, role-specific navigation, collapsed tooltips, separated recent Private Practice & Assignment lists for students, class quick-links for teachers, profile footer, and sign-out.
+  - Contextual sticky topbar (`app-topbar`) displaying current page context, language switcher, theme switch, and profile button.
+  - Accessible mobile slide-out drawer (`<= 900px`) with backdrop, `Escape` key handler, body scroll lock, focus return, and auto-close on navigation.
+- Added Phase 5 regression coverage in `tests/hardening.spec.ts` (`13 / 13` Playwright tests passing).
+
 ## Outstanding backend blockers / next action
 
 - Live FastAPI backend on port `8000` is unavailable; production sign-in remains intentionally disabled and fixture routes are stripped from `dist/`.

@@ -11,7 +11,7 @@ export async function signIn(
   await expect(page.locator('.workspace')).toBeVisible()
   const next = page.getByRole('button', { name: 'Continue' })
   if (await next.count()) await next.click()
-  await expect(page.locator('.workspace nav')).toBeVisible()
+  await expect(page.locator('.app-topbar')).toBeVisible()
 }
 export function capture(page: Page, name: string) {
   return page.screenshot({

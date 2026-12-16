@@ -6,12 +6,96 @@ import { ApiError } from '../../services/api/http'
 export function Loading() {
   const { t } = useLocale()
   return (
-    <p className="loading" role="status">
-      <LoaderCircle className="spin" />
-      {t('Loading…', 'लोड हो रहा है…')}
-    </p>
+    <div
+      className="flow"
+      role="status"
+      aria-label={t('Loading…', 'लोड हो रहा है…')}
+    >
+      <div className="loading row">
+        <LoaderCircle className="spin" />
+        <span>{t('Loading…', 'लोड हो रहा है…')}</span>
+      </div>
+    </div>
   )
 }
+
+export function Skeleton({
+  rows = 3,
+  height = 18,
+}: {
+  rows?: number
+  height?: number
+}) {
+  const { t } = useLocale()
+  return (
+    <div
+      className="skeleton-stack"
+      role="status"
+      aria-label={t('Loading…', 'लोड हो रहा है…')}
+    >
+      {Array.from({ length: rows }, (_, i) => (
+        <div
+          key={i}
+          className="skeleton"
+          aria-hidden="true"
+          style={{
+            height: `${height}px`,
+            width: i === rows - 1 && rows > 1 ? '68%' : '100%',
+          }}
+        />
+      ))}
+    </div>
+  )
+}
+
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+}: {
+  icon: ReactNode
+  title: string
+  description?: string
+  action?: ReactNode
+}) {
+  return (
+    <div className="empty-state">
+      <div className="tile-icon" aria-hidden="true">
+        {icon}
+      </div>
+      <div className="flow" style={{ gap: '6px' }}>
+        <h2>{title}</h2>
+        {description && <p>{description}</p>}
+      </div>
+      {action}
+    </div>
+  )
+}
+
+export function PageHeader({
+  eyebrow,
+  title,
+  subtitle,
+  actions,
+}: {
+  eyebrow?: string
+  title: string
+  subtitle?: string
+  actions?: ReactNode
+}) {
+  return (
+    <div className="page-header">
+      <div className="page-header-copy">
+        {eyebrow && <span className="page-header-eyebrow">{eyebrow}</span>}
+        <h1>{title}</h1>
+        {subtitle && <p>{subtitle}</p>}
+      </div>
+      {actions && <div className="row wrap-actions">{actions}</div>}
+    </div>
+  )
+}
+
 export function Failure({
   error,
   retry,
@@ -77,6 +161,7 @@ export function Failure({
     </div>
   )
 }
+
 export function Dialog({
   title,
   close,

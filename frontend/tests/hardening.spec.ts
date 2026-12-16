@@ -121,3 +121,33 @@ test('responsive widths, skip link keyboard focus, and API failure honesty', asy
     page.getByRole('button', { name: 'Answer locked', exact: true }),
   ).toBeDisabled()
 })
+
+test('phase 5 collapsible sidebar persistence and mobile drawer navigation', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await signIn(page, 'student', '/practice')
+  const shell = page.locator('.app-shell')
+  await expect(shell).not.toHaveClass(/collapsed/)
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click()
+  await expect(shell).toHaveClass(/collapsed/)
+  await page.reload()
+  await expect(shell).toHaveClass(/collapsed/)
+  await capture(page, 'phase5-sidebar-collapsed')
+  await page.getByRole('button', { name: 'Expand sidebar' }).click()
+  await expect(shell).not.toHaveClass(/collapsed/)
+  await capture(page, 'phase5-sidebar-expanded')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Open navigation' }).click()
+  const drawer = page.getByRole('dialog', { name: 'Navigation' })
+  await expect(drawer).toBeVisible()
+  await capture(page, 'phase5-mobile-drawer')
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  await page.getByRole('button', { name: 'Open navigation' }).click()
+  await drawer.getByRole('link', { name: 'Classes' }).click()
+  await expect(drawer).toBeHidden()
+  await expect(page).toHaveURL(/\/classes$/)
+  await assertNoOverflow(page, 390)
+})

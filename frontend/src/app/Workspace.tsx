@@ -6,24 +6,18 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Link, NavLink, Navigate, useLocation, useNavigate } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router'
 import {
   AlertCircle,
   ArrowRight,
-  BookOpen,
-  ChartColumn,
   Eye,
   EyeOff,
-  History,
   Info,
-  LayoutGrid,
   LogOut,
-  PenLine,
-  UserRound,
-  Users,
 } from 'lucide-react'
 import { HomeLogo, Tools } from '../components/shared/Tools'
-import { Loading, Failure } from '../components/shared/States'
+import { Shell } from '../components/shared/Shell'
+import { Loading, Failure, PageHeader } from '../components/shared/States'
 import { useLocale } from '../i18n/locale'
 import {
   session,
@@ -44,6 +38,7 @@ const client = new QueryClient({
     mutations: { retry: false },
   },
 })
+
 export default function Workspace() {
   return (
     <QueryClientProvider client={client}>
@@ -51,6 +46,7 @@ export default function Workspace() {
     </QueryClientProvider>
   )
 }
+
 function WorkspaceShell() {
   const { t, choose } = useLocale()
   const cache = useQueryClient()
@@ -107,63 +103,18 @@ function WorkspaceShell() {
         </main>
       </>
     )
+
   const student = user.role === 'student'
-  const links = student
-    ? [
-        { to: '/student', icon: LayoutGrid, label: t('Overview', 'होम') },
-        { to: '/practice', icon: PenLine, label: t('Practice', 'अभ्यास') },
-        { to: '/classes', icon: Users, label: t('Classes', 'कक्षाएँ') },
-        { to: '/history', icon: History, label: t('History', 'इतिहास') },
-      ]
-    : [
-        { to: '/teacher', icon: LayoutGrid, label: t('Overview', 'होम') },
-        { to: '/classes', icon: Users, label: t('Classes', 'कक्षाएँ') },
-        {
-          to: '/assignments',
-          icon: BookOpen,
-          label: t('Assignments', 'असाइनमेंट'),
-        },
-        { to: '/insights', icon: ChartColumn, label: t('Insights', 'विश्लेषण') },
-      ]
-  const home = student ? '/student' : '/teacher'
-  const path = location.pathname
-  const current = links.find((l) => l.to === path)
-  const profile = path === '/profile'
-  return (
-    <div className="workspace">
-      <header className="workspace-head">
-        <div className="wrap row spread">
+  if (!user.language) {
+    return (
+      <div className="workspace">
+        <header className="wrap row spread auth-head">
           <HomeLogo />
           <Tools />
-          {user.language && (
-            <NavLink
-              className="avatar"
-              to="/profile"
-              aria-label={t('Profile', 'प्रोफ़ाइल')}
-            >
-              <UserRound />
-            </NavLink>
-          )}
-        </div>
-        {user.language && (
-          <nav className="wrap row">
-            {links.map(({ to, icon: Icon, label }) => (
-              <NavLink key={to} to={to}>
-                <Icon />
-                {label}
-              </NavLink>
-            ))}
-          </nav>
-        )}
-      </header>
-      <main className="wrap workspace-main" id="main">
-        {!user.language || profile ? (
+        </header>
+        <main className="workspace-main" id="main">
           <div className="panel narrow flow">
-            <h1>
-              {user.language
-                ? user.name
-                : t('Choose your language', 'अपनी भाषा चुनें')}
-            </h1>
+            <h1>{t('Choose your language', 'अपनी भाषा चुनें')}</h1>
             <p>{student ? t('Student', 'छात्र') : t('Teacher', 'शिक्षक')}</p>
             <Preferences account={user} accept={accept} />
             <Failure error={exit.error} />
@@ -177,17 +128,59 @@ function WorkspaceShell() {
               {t('Sign out', 'साइन आउट')}
             </button>
           </div>
-        ) : !current ? (
-          <Navigate replace to={home} />
-        ) : path === '/practice' ? (
-          <Tutor />
-        ) : path === '/history' ? (
-          <HistoryPage />
-        ) : (
-          <School account={user} />
-        )}
-      </main>
-    </div>
+        </main>
+      </div>
+    )
+  }
+
+  const allowed = student
+    ? ['/student', '/practice', '/classes', '/history', '/profile']
+    : ['/teacher', '/classes', '/assignments', '/insights', '/profile']
+  const home = student ? '/student' : '/teacher'
+  const path = location.pathname
+  if (!allowed.includes(path)) return <Navigate replace to={home} />
+
+  const titles: Record<string, string> = {
+    '/student': t('Overview', 'होम'),
+    '/teacher': t('Overview', 'होम'),
+    '/practice': t('Tutor workspace', 'अभ्यास कार्यक्षेत्र'),
+    '/classes': t('Classes', 'कक्षाएँ'),
+    '/history': t('History', 'इतिहास'),
+    '/assignments': t('Assignments', 'असाइनमेंट'),
+    '/insights': t('Class insights', 'कक्षा विश्लेषण'),
+    '/profile': t('Profile & settings', 'प्रोफ़ाइल और सेटिंग्स'),
+  }
+
+  return (
+    <Shell
+      account={user}
+      title={titles[path] ?? 'AxiomArc'}
+      signingOut={exit.isPending}
+      onSignOut={() => exit.mutate()}
+    >
+      {path === '/profile' ? (
+        <div className="flow" style={{ maxWidth: '600px' }}>
+          <PageHeader
+            eyebrow={student ? t('Student', 'छात्र') : t('Teacher', 'शिक्षक')}
+            title={user.name}
+            subtitle={t(
+              'Manage your preferred language and workspace settings.',
+              'अपनी पसंदीदा भाषा और कार्यक्षेत्र सेटिंग्स प्रबंधित करें।',
+            )}
+          />
+          <div className="panel flow">
+            <Preferences account={user} accept={accept} />
+            <Failure error={exit.error} />
+          </div>
+        </div>
+      ) : path === '/practice' ? (
+        <Tutor />
+      ) : path === '/history' ? (
+        <HistoryPage />
+      ) : (
+        <School account={user} />
+      )}
+    </Shell>
   )
 }
 
@@ -332,6 +325,7 @@ function SignIn({
     </form>
   )
 }
+
 function Preferences({
   account,
   accept,
