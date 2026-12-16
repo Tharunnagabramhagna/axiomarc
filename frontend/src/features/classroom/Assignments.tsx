@@ -6,7 +6,7 @@ import { useLocale } from '../../i18n/locale'
 import { classroomApi } from '../../services/api/classroom'
 import { randomId } from '../../services/api/http'
 import type { Assignment } from '../../services/api/school'
-import { Dialog, Failure } from '../../components/shared/States'
+import { Dialog, EmptyState, Failure } from '../../components/shared/States'
 import { Draft } from './Draft'
 
 type Props = { room: string; items: Assignment[]; teacher: boolean }
@@ -46,7 +46,21 @@ export function Assignments({ room, items, teacher }: Props) {
         )}
       </div>
       {!visible.length && (
-        <p>{t('No assignments here yet.', 'अभी कोई असाइनमेंट नहीं है।')}</p>
+        <EmptyState
+          icon={<BookOpen />}
+          title={t('No assignments here yet.', 'अभी कोई असाइनमेंट नहीं है।')}
+          description={
+            teacher
+              ? t(
+                  'Create a manual assignment draft and preview it before publishing.',
+                  'प्रकाशित करने से पहले असाइनमेंट का मसौदा बनाएँ और देखें।',
+                )
+              : t(
+                  'Published assignments from your teacher will appear here.',
+                  'शिक्षक द्वारा प्रकाशित असाइनमेंट यहाँ दिखाई देंगे।',
+                )
+          }
+        />
       )}
       {visible.map((a) => (
         <article key={a.id} className="row spread wrap-actions list-item">

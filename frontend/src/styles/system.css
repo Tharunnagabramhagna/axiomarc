@@ -294,15 +294,16 @@ dialog {
   box-shadow: var(--shadow-panel);
   min-width: 0;
 }
-.narrow,
-dialog {
+.narrow {
   width: min(460px, 92%);
   margin: 4vh auto;
 }
 dialog {
+  width: min(540px, 94%);
   margin: auto;
   color: var(--text);
-  max-height: 88dvh;
+  max-height: 90dvh;
+  overflow-y: auto;
   box-shadow: var(--shadow-dialog);
 }
 dialog::backdrop {

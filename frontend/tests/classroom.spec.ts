@@ -121,4 +121,19 @@ test('teacher insights respect suppression and class filters', async ({
   await button(page, 'No results').click()
   await expect(page.getByText(/No class insights/)).toBeVisible()
   await expect(page.locator('table')).toHaveCount(0)
+
+  await page.locator('nav').getByText('Overview').click()
+  await expect(page.getByText('Misconception snapshot')).toBeVisible()
+  await capture(page, 'phase8-teacher-overview')
+
+  await button(page, 'New assignment').click()
+  await page.getByLabel('Choose file').setInputFiles({
+    name: 'sheet.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.4'),
+  })
+  await expect(
+    page.getByText(/PDF and DOCX import is not connected yet/),
+  ).toBeVisible()
+  await capture(page, 'phase8-assignment-draft')
 })

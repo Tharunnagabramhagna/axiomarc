@@ -107,6 +107,14 @@ Run on a real Android device (Chrome) against `vite --mode fixtures` or a connec
 - Enhanced `History` (`src/features/tutor/History.tsx`) with separated `Private practice` / `Assignments` tabs, problem search filter, `EmptyState` views, and status badges.
 - Added Phase 7 regression test in `tests/tutor.spec.ts` (`15 / 15` Playwright tests passing).
 
+## Phase 8 · Interactive Teacher Studio & Misconception Analytics
+
+- Built dedicated `TeacherOverview` (`src/features/classroom/TeacherOverview.tsx`) on `/teacher` with personalized greeting, `Create class` and `New assignment` quick actions, class summary cards with join codes, real misconception snapshot, and privacy boundary callout.
+- Enhanced `Draft` (`src/features/classroom/Draft.tsx`) with class selector for multi-class teachers and a dedicated PDF/DOCX import dropzone that validates file type/size (`<= 10 MB`) and honestly states unavailability until `/api/assignments/import` connects.
+- Enhanced `Insights` (`src/features/classroom/Insights.tsx`) with `Categories shown` and `Suppressed groups` summary chips, empty state, and accessible horizontal bar table.
+- Added `EmptyState` and `Skeleton` states across `School.tsx` and `Assignments.tsx`; removed dead `Overview` code from `School.tsx`.
+- Expanded `tests/classroom.spec.ts` to verify Teacher Overview and honest PDF import rejection (`15 / 15` Playwright tests passing).
+
 ## Outstanding backend blockers / next action
 
 - Live FastAPI backend on port `8000` is unavailable; production sign-in remains intentionally disabled and fixture routes are stripped from `dist/`.

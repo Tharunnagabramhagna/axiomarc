@@ -22,6 +22,9 @@ import {
 import { AuthScreen, type AuthIntent, type AuthMode } from './Auth'
 
 const School = lazy(() => import('../features/classroom/School'))
+const TeacherOverview = lazy(
+  () => import('../features/classroom/TeacherOverview'),
+)
 const StudentOverview = lazy(() => import('../features/tutor/StudentOverview'))
 const Tutor = lazy(() => import('../features/tutor/Tutor'))
 const HistoryPage = lazy(() => import('../features/tutor/History'))
@@ -192,6 +195,8 @@ function WorkspaceShell() {
         </div>
       ) : path === '/student' ? (
         <StudentOverview account={user} />
+      ) : path === '/teacher' ? (
+        <TeacherOverview account={user} />
       ) : path === '/practice' ? (
         <Tutor />
       ) : path === '/history' ? (

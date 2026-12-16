@@ -1,8 +1,8 @@
 import { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ShieldCheck } from 'lucide-react'
+import { ChartColumn, ShieldCheck } from 'lucide-react'
 import { useLocale } from '../../i18n/locale'
-import { Failure, Loading } from '../../components/shared/States'
+import { EmptyState, Failure, Skeleton } from '../../components/shared/States'
 import { classroomApi } from '../../services/api/classroom'
 import type { Assignment } from '../../services/api/school'
 
@@ -27,10 +27,21 @@ export function Insights({
     units: t('Unit conversion', 'इकाई परिवर्तन'),
     distribution: t('Distribution', 'वितरण नियम'),
   }
+  const visibleCount = rows.filter((r) => r.count !== null).length
+  const suppressedCount = rows.length - visibleCount
+
   return (
     <div className="panel flow">
       <div className="row spread wrap-actions">
-        <h2>{t('Common misconceptions', 'आम गलतियाँ')}</h2>
+        <div className="flow" style={{ gap: '4px' }}>
+          <h2>{t('Common misconceptions', 'आम गलतियाँ')}</h2>
+          <p className="text-sm muted">
+            {t(
+              'Distinct students per misconception. A student can appear in more than one category.',
+              'हर गलती के लिए अलग-अलग छात्रों की संख्या। एक छात्र कई श्रेणियों में हो सकता है।',
+            )}
+          </p>
+        </div>
         <div className="field">
           <label htmlFor={filterId}>{t('Assignment', 'असाइनमेंट')}</label>
           <select
@@ -51,25 +62,35 @@ export function Insights({
           </select>
         </div>
       </div>
+
       {result.isPending ? (
-        <Loading />
+        <Skeleton rows={3} height={36} />
       ) : result.error ? (
         <Failure error={result.error} retry={result.refetch} />
       ) : !rows.length ? (
-        <p>
-          {t(
+        <EmptyState
+          icon={<ChartColumn />}
+          title={t(
             'No class insights are available for this selection.',
             'इस चयन के लिए अभी कोई आँकड़े उपलब्ध नहीं हैं।',
           )}
-        </p>
+          description={t(
+            'Insights appear once enough distinct students attempt published classwork.',
+            'प्रकाशित कक्षा कार्य हल करने वाले पर्याप्त छात्रों के बाद आँकड़े दिखेंगे।',
+          )}
+        />
       ) : (
         <>
-          <p>
-            {t(
-              'Distinct students per misconception. A student can appear in more than one category.',
-              'हर गलती के लिए अलग-अलग छात्रों की संख्या। एक छात्र कई श्रेणियों में हो सकता है।',
-            )}
-          </p>
+          <div className="insights-summary">
+            <div className="stat-chip">
+              <span>{t('Categories shown', 'दिखाई गई श्रेणियाँ')}</span>
+              <strong>{visibleCount}</strong>
+            </div>
+            <div className="stat-chip">
+              <span>{t('Suppressed groups', 'गोपनीय समूह')}</span>
+              <strong>{suppressedCount}</strong>
+            </div>
+          </div>
           <table>
             <caption className="sr-only">
               {t('Counts by misconception', 'गलती के अनुसार संख्या')}
@@ -108,10 +129,12 @@ export function Insights({
       )}
       <div className="notice">
         <ShieldCheck />
-        {t(
-          'Small groups are hidden. Private practice is excluded.',
-          'छोटे समूह छिपे हैं। निजी अभ्यास शामिल नहीं है।',
-        )}
+        <span>
+          {t(
+            'Small groups are hidden. Private practice is excluded.',
+            'छोटे समूह छिपे हैं। निजी अभ्यास शामिल नहीं है।',
+          )}
+        </span>
       </div>
     </div>
   )

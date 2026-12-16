@@ -63,10 +63,46 @@
   display: inline-block;
   padding: 3px 10px;
   border-radius: 999px;
-  background: var(--canvas);
+  background: var(--surface-subtle);
   border: 1px solid var(--border);
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: 0.82rem;
+}
+.teacher-stats,
+.insights-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.teacher-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.import-zone {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-subtle);
+}
+.import-picker {
+  position: relative;
+  overflow: hidden;
+  min-height: 38px;
+  padding: 6px 14px;
+  font-size: 0.84rem;
+}
+.import-picker input[type='file'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+@media (max-width: 920px) {
+  .teacher-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .list-item .tile {
   flex: none;
