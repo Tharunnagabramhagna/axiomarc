@@ -9,6 +9,20 @@ type Props = {
   feedback: Feedback | undefined
   readOnly: boolean
 }
+function categoryLabel(
+  category: string,
+  t: (en: string, hi: string) => string,
+) {
+  if (category === 'SIGN_ERROR') return t('Sign error', 'चिह्न की गलती')
+  if (category === 'UNIT_CONVERSION')
+    return t('Unit conversion', 'इकाई परिवर्तन')
+  if (category === 'DISTRIBUTION' || category === 'DISTRIBUTION_ERROR')
+    return t('Distribution', 'वितरण नियम')
+  return category
+    .toLowerCase()
+    .replaceAll('_', ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+}
 export function Lines({ lines, change, feedback, readOnly }: Props) {
   const { t } = useLocale()
   const inputs = useRef<(HTMLInputElement | null)[]>([])
@@ -81,8 +95,8 @@ export function Lines({ lines, change, feedback, readOnly }: Props) {
                     <CircleAlert />
                     {t('Revisit line ', 'पंक्ति जाँचें ')}
                     {i + 1}
-                    {feedback.category === 'SIGN_ERROR'
-                      ? t(' · Sign error', ' · चिह्न की गलती')
+                    {feedback.category
+                      ? ' · ' + categoryLabel(feedback.category, t)
                       : ''}
                   </strong>
                   {feedback.explanation && <p>{feedback.explanation}</p>}

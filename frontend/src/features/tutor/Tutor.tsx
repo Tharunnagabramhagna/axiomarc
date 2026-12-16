@@ -79,7 +79,7 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
     generation.current++
     controller.current?.abort()
     controller.current = null
-    setBusy(undefined)
+    if (busy !== 'save' && busy !== 'submit') setBusy(undefined)
     setWork(next)
     setError(null)
     setFeedback(undefined)
@@ -103,7 +103,7 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
       }
       let version = saved?.version ?? 0
       if (dirty || !version) {
-        const result = await study.save(work, id, version, ctrl.signal)
+        const result = await study.save(work, id, version)
         setSaved(result)
         version = result.version
         void cache.invalidateQueries({ queryKey: ['history'] })
@@ -120,7 +120,7 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
         if (generation.current === snapshot) setAnswer(reveal.answer)
       }
       if (action === 'submit') {
-        setSaved(await study.submit(id, version, ctrl.signal))
+        setSaved(await study.submit(id, version))
         void cache.invalidateQueries({ queryKey: ['history'] })
         void cache.invalidateQueries({ queryKey: ['attempt'] })
         setFeedback(undefined)
@@ -133,8 +133,12 @@ function Editor({ initial }: { initial: Attempt | undefined }) {
         setAnswer('')
       }
     } finally {
-      if (controller.current === ctrl) {
-        controller.current = null
+      if (
+        controller.current === ctrl ||
+        action === 'save' ||
+        action === 'submit'
+      ) {
+        if (controller.current === ctrl) controller.current = null
         setBusy(undefined)
       }
     }

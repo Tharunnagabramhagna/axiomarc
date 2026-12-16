@@ -130,3 +130,18 @@ test('no stale feedback, save retry and malformed response rejected', async ({
   await expect(page.locator('.wrong')).toHaveCount(0)
   await expect(button(page, 'Answer locked')).toBeDisabled()
 })
+test('editing during in-flight save preserves version sync without conflict', async ({
+  page,
+}) => {
+  await button(page, 'Linear').click()
+  const saveReq = page.waitForRequest('**/__fixtures/save')
+  const saveRes = page.waitForResponse('**/__fixtures/save')
+  await button(page, 'Save').click()
+  await saveReq
+  await page.locator('.working input').last().fill('2x=8')
+  await saveRes
+  await expect(button(page, 'Save')).toBeEnabled()
+  await button(page, 'Save').click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})

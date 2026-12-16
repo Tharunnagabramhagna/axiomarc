@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { createBrowserRouter, RouterProvider, Outlet, Link } from 'react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { LocaleContext, useLocale } from '../i18n/locale'
 import { fixtureMode } from '../services/api/http'
 import type { Language } from '../services/api/session'
@@ -8,12 +7,6 @@ import { Loading } from '../components/shared/States'
 import { Landing } from '../features/public/Landing'
 
 const Workspace = lazy(() => import('./Workspace'))
-const client = new QueryClient({
-  defaultOptions: {
-    queries: { refetchOnWindowFocus: false, staleTime: 30000, retry: false },
-    mutations: { retry: false },
-  },
-})
 
 function Page() {
   const { t } = useLocale()
@@ -93,9 +86,7 @@ export function App() {
         t: (en, hi) => (lang === 'hi' ? hi : en),
       }}
     >
-      <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
+      <RouterProvider router={router} />
     </LocaleContext.Provider>
   )
 }

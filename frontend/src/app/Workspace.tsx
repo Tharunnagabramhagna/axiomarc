@@ -1,5 +1,11 @@
 import { lazy, useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  QueryClient,
+  QueryClientProvider,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { Link, NavLink, Navigate, useLocation, useNavigate } from 'react-router'
 import {
   AlertCircle,
@@ -32,7 +38,20 @@ import { fixtureMode } from '../services/api/http'
 const School = lazy(() => import('../features/classroom/School'))
 const Tutor = lazy(() => import('../features/tutor/Tutor'))
 const HistoryPage = lazy(() => import('../features/tutor/History'))
+const client = new QueryClient({
+  defaultOptions: {
+    queries: { refetchOnWindowFocus: false, staleTime: 30000, retry: false },
+    mutations: { retry: false },
+  },
+})
 export default function Workspace() {
+  return (
+    <QueryClientProvider client={client}>
+      <WorkspaceShell />
+    </QueryClientProvider>
+  )
+}
+function WorkspaceShell() {
   const { t, choose } = useLocale()
   const cache = useQueryClient()
   const location = useLocation()
