@@ -1,0 +1,138 @@
+"""Schemas for attempt lifecycle, confirmation, step checking, reveal gating, and submission."""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+from backend.schemas.common import Language
+
+AttemptMode = Literal["class", "private"]
+AttemptStatus = Literal["draft", "in_progress", "submitted"]
+ConfirmationStatus = Literal["awaiting_confirmation", "confirmed"]
+CheckStatus = Literal["correct", "incorrect", "unverified"]
+VerificationMethod = Literal["symbolic", "unverified"]
+
+
+class AttemptCreateRequest(BaseModel):
+    """Start a new class or private practice attempt."""
+
+    mode: AttemptMode = "private"
+    classId: str | None = None
+    assignmentId: str | None = None
+    questionId: str | None = None
+    problemText: str = Field(default="", max_length=4000)
+    equations: list[str] = Field(default_factory=list, max_length=50)
+    lines: list[str] = Field(default_factory=list, max_length=50)
+    language: Language = "en"
+    fromExtraction: bool = False
+
+
+class AttemptUpdateRequest(BaseModel):
+    """Save draft working or language preference for an existing attempt."""
+
+    problemText: str | None = Field(default=None, max_length=4000)
+    equations: list[str] | None = Field(default=None, max_length=50)
+    lines: list[str] | None = Field(default=None, max_length=50)
+    language: Language | None = None
+
+
+class AttemptConfirmRequest(BaseModel):
+    """Confirm or correct extracted problem statement, equations, and working."""
+
+    problemText: str = Field(..., min_length=1, max_length=4000)
+    equations: list[str] = Field(default_factory=list, max_length=50)
+    lines: list[str] = Field(default_factory=list, max_length=50)
+    language: Language | None = None
+
+    @field_validator("problemText")
+    @classmethod
+    def _strip_problem_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Confirmed problemText must not be empty.")
+        return cleaned
+
+    @field_validator("equations", "lines")
+    @classmethod
+    def _clean_lines(cls, value: list[str]) -> list[str]:
+        return [item.strip() for item in value if item.strip()]
+
+
+class AttemptSummary(BaseModel):
+    """Attempt state returned on create, update, confirm, resume, and history listing."""
+
+    id: str
+    ownerId: str
+    mode: AttemptMode
+    classId: str | None = None
+    assignmentId: str | None = None
+    questionId: str | None = None
+    problemText: str = ""
+    equations: list[str] = Field(default_factory=list)
+    lines: list[str] = Field(default_factory=list)
+    extractedProblemText: str = ""
+    extractedEquations: list[str] = Field(default_factory=list)
+    extractedLines: list[str] = Field(default_factory=list)
+    confirmationStatus: ConfirmationStatus = "awaiting_confirmation"
+    isConfirmed: bool = False
+    language: Language = "en"
+    status: AttemptStatus = "draft"
+    attemptCount: int = Field(default=0, ge=0)
+    hintProgress: int = Field(default=0, ge=0)
+    answerLocked: bool = True
+    createdAt: datetime | None = None
+    updatedAt: datetime | None = None
+    submittedAt: datetime | None = None
+
+
+class AttemptCheckRequest(BaseModel):
+    """Confirmed numbered working lines submitted for symbolic verification."""
+
+    lines: list[str] = Field(..., min_length=1, max_length=50)
+    language: Language = "en"
+
+    @field_validator("lines")
+    @classmethod
+    def _validate_non_empty_lines(cls, value: list[str]) -> list[str]:
+        cleaned = [line.strip() for line in value]
+        if any(not line for line in cleaned):
+            raise ValueError("Each step line must be a non-empty string.")
+        return cleaned
+
+
+class AttemptCheckResponse(BaseModel):
+    """Step verification result preserving the agreed PS-4 contract."""
+
+    status: CheckStatus
+    firstWrongLine: int | None = Field(default=None, ge=1)
+    category: str | None = None
+    categoryLabel: str | None = None
+    hint: str | None = None
+    answerLocked: bool = True
+    explanation: str | None = None
+    verification: VerificationMethod = "symbolic"
+    statusLabel: str | None = None
+    verificationLabel: str | None = None
+    language: Language = "en"
+    attemptCount: int = Field(default=1, ge=0)
+    hintProgress: int = Field(default=1, ge=0)
+    hintLevel: int = Field(default=0, ge=0)
+    hintLadderCompleted: bool = False
+
+
+class AttemptRevealResponse(BaseModel):
+    """Explicit server-gated reveal response (never returned inside locked hints)."""
+
+    attemptId: str
+    answerLocked: bool
+    finalAnswer: str | None = None
+    reason: str | None = None
+
+
+class AttemptSubmitResponse(BaseModel):
+    """Response after finalizing an attempt submission."""
+
+    attemptId: str
+    status: AttemptStatus = "submitted"
+    submittedAt: datetime
