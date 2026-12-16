@@ -30,6 +30,10 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20), index=True)
+    name: Mapped[str] = mapped_column(String(150), default="")
+    language: Mapped[str | None] = mapped_column(
+        String(10), nullable=True, default=None
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now
     )
@@ -41,6 +45,10 @@ class User(Base):
 
     __table_args__ = (
         CheckConstraint("role IN ('teacher', 'student')", name="ck_users_role"),
+        CheckConstraint(
+            "language IS NULL OR language IN ('en', 'hi')",
+            name="ck_users_language",
+        ),
     )
 
 
@@ -64,6 +72,9 @@ class Class(Base):
     __tablename__ = "classes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str | None] = mapped_column(
+        String(64), unique=True, nullable=True, index=True
+    )
     teacher_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT")
     )
@@ -104,11 +115,15 @@ class Assignment(Base):
     __tablename__ = "assignments"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str | None] = mapped_column(
+        String(64), unique=True, nullable=True, index=True
+    )
     class_id: Mapped[int] = mapped_column(
         ForeignKey("classes.id", ondelete="CASCADE")
     )
     title: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now
     )
@@ -167,6 +182,23 @@ class Attempt(Base):
     problem_text: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    public_id: Mapped[str | None] = mapped_column(
+        String(64), unique=True, nullable=True, index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    language: Mapped[str] = mapped_column(String(10), default="en")
+    confirmation_status: Mapped[str] = mapped_column(
+        String(32), default="awaiting_confirmation"
+    )
+    extracted_problem_text: Mapped[str] = mapped_column(Text, default="")
+    extracted_equations_json: Mapped[str] = mapped_column(Text, default="[]")
+    extracted_lines_json: Mapped[str] = mapped_column(Text, default="[]")
+    confirmed_problem_text: Mapped[str] = mapped_column(Text, default="")
+    confirmed_equations_json: Mapped[str] = mapped_column(Text, default="[]")
+    confirmed_lines_json: Mapped[str] = mapped_column(Text, default="[]")
+    last_checked_lines_json: Mapped[str] = mapped_column(Text, default="[]")
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    answer_locked: Mapped[bool] = mapped_column(Boolean, default=True)
     confirmed_working: Mapped[str] = mapped_column(Text, default="")
     hint_progress: Mapped[int] = mapped_column(Integer, default=0)
     submitted_at: Mapped[datetime | None] = mapped_column(

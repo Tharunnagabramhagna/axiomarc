@@ -17,7 +17,7 @@ import steps from '../assets/steps.svg'
 import { useLocale } from '../i18n/locale'
 import { Failure } from '../components/shared/States'
 import { HomeLogo, Tools } from '../components/shared/Tools'
-import { login, type Account } from '../services/api/session'
+import { login, register, type Account } from '../services/api/session'
 import { fixtureMode } from '../services/api/http'
 import './auth.css'
 
@@ -199,7 +199,7 @@ export function AuthScreen({
             {mode === 'signin' ? (
               <SignInForm intent={intent} expired={expired} accept={accept} />
             ) : (
-              <SignUpForm intent={intent} />
+              <SignUpForm intent={intent} accept={accept} />
             )}
           </div>
 
@@ -323,8 +323,8 @@ function SignInForm({
           <Info />
           <span>
             {t(
-              'School sign-in is not connected yet. Do not enter a real password.',
-              'स्कूल की साइन इन सेवा जुड़ी नहीं है। असली पासवर्ड न डालें।',
+              'Sign in with your AxiomArc account, or switch to Create account to register.',
+              'अपने AxiomArc खाते से साइन इन करें, या नया खाता बनाएँ।',
             )}
           </span>
         </div>
@@ -337,7 +337,6 @@ function SignInForm({
           type="email"
           autoComplete="username"
           placeholder="name@school.edu"
-          disabled={!fixtureMode}
         />
       </label>
       <div>
@@ -349,12 +348,10 @@ function SignInForm({
             required
             type={visible ? 'text' : 'password'}
             autoComplete="current-password"
-            disabled={!fixtureMode}
           />
           <button
             type="button"
             className="icon"
-            disabled={!fixtureMode}
             aria-label={
               visible
                 ? t('Hide password', 'पासवर्ड छिपाएँ')
@@ -372,7 +369,7 @@ function SignInForm({
         </p>
       )}
       <Failure error={auth.error} />
-      <button className="btn primary" disabled={auth.isPending || !fixtureMode}>
+      <button className="btn primary" disabled={auth.isPending}>
         {auth.isPending
           ? t('Signing in…', 'प्रतीक्षा करें…')
           : t('Sign in', 'साइन इन')}
@@ -382,7 +379,13 @@ function SignInForm({
   )
 }
 
-function SignUpForm({ intent }: { intent: AuthIntent }) {
+function SignUpForm({
+  intent,
+  accept,
+}: {
+  intent: AuthIntent
+  accept: (user: Account) => void
+}) {
   const { t } = useLocale()
   const [visible, setVisible] = useState(false)
   const [name, setName] = useState('')
@@ -391,6 +394,17 @@ function SignUpForm({ intent }: { intent: AuthIntent }) {
   const [confirm, setConfirm] = useState('')
   const [validation, setValidation] = useState('')
   const teacher = intent === 'teacher'
+  const signup = useMutation({
+    mutationFn: () =>
+      register(
+        name.trim(),
+        email.trim(),
+        password,
+        teacher ? 'teacher' : 'student',
+      ),
+    onSuccess: accept,
+    gcTime: 0,
+  })
 
   return (
     <form
@@ -398,6 +412,8 @@ function SignUpForm({ intent }: { intent: AuthIntent }) {
       noValidate
       onSubmit={(e) => {
         e.preventDefault()
+        if (signup.isPending) return
+        signup.reset()
         if (!name.trim()) {
           setValidation(t('Enter your full name.', 'अपना पूरा नाम लिखें।'))
           return
@@ -419,12 +435,17 @@ function SignUpForm({ intent }: { intent: AuthIntent }) {
           setValidation(t('Passwords do not match.', 'दोनों पासवर्ड मेल नहीं खाते।'))
           return
         }
-        setValidation(
-          t(
-            'Account creation is not connected yet.',
-            'खाता बनाने की सेवा अभी जुड़ी नहीं है।',
-          ),
-        )
+        if (fixtureMode) {
+          setValidation(
+            t(
+              'Account creation is not connected yet.',
+              'खाता बनाने की सेवा अभी जुड़ी नहीं है।',
+            ),
+          )
+          return
+        }
+        setValidation('')
+        signup.mutate()
       }}
     >
       <div className="auth-intro">
@@ -436,25 +457,27 @@ function SignUpForm({ intent }: { intent: AuthIntent }) {
         <p>
           {teacher
             ? t(
-                'Teacher registration requires school verification when connected.',
-                'जुड़ने के बाद शिक्षक खाते के लिए विद्यालय सत्यापन आवश्यक होगा।',
+                'Create a teacher account to manage classes, assignments, and aggregate insights.',
+                'कक्षाएँ, असाइनमेंट और विश्लेषण प्रबंधित करने के लिए शिक्षक खाता बनाएँ।',
               )
             : t(
-                'Preview account registration fields before backend registration connects.',
-                'बैकएंड जुड़ने से पहले पंजीकरण विवरण देखें।',
+                'Create a student account to save private practice and join classrooms.',
+                'निजी अभ्यास सहेजने और कक्षाओं से जुड़ने के लिए छात्र खाता बनाएँ।',
               )}
         </p>
       </div>
 
-      <div className="notice warning" role="status">
-        <Info />
-        <span>
-          {t(
-            'Account creation is not connected yet. Use Sign in with an existing account when available.',
-            'खाता बनाने की सेवा अभी उपलब्ध नहीं है। उपलब्ध होने पर मौजूदा खाते से साइन इन करें।',
-          )}
-        </span>
-      </div>
+      {fixtureMode && (
+        <div className="notice warning" role="status">
+          <Info />
+          <span>
+            {t(
+              'Account creation is not connected yet. Use Sign in with an existing account when available.',
+              'खाता बनाने की सेवा अभी उपलब्ध नहीं है। उपलब्ध होने पर मौजूदा खाते से साइन इन करें।',
+            )}
+          </span>
+        </div>
+      )}
 
       <label>
         {t('Full name', 'पूरा नाम')}
@@ -513,9 +536,23 @@ function SignUpForm({ intent }: { intent: AuthIntent }) {
           {validation}
         </p>
       )}
-      <button type="submit" className="btn secondary" disabled>
-        {t('Registration unavailable', 'पंजीकरण उपलब्ध नहीं है')}
-      </button>
+      <Failure error={signup.error} />
+      {fixtureMode ? (
+        <button type="submit" className="btn secondary" disabled>
+          {t('Registration unavailable', 'पंजीकरण उपलब्ध नहीं है')}
+        </button>
+      ) : (
+        <button
+          type="submit"
+          className="btn primary"
+          disabled={signup.isPending}
+        >
+          {signup.isPending
+            ? t('Creating account…', 'खाता बन रहा है…')
+            : t('Create account', 'खाता बनाएँ')}
+          <ArrowRight />
+        </button>
+      )}
     </form>
   )
 }

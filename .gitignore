@@ -59,6 +59,12 @@ local_seed/
 *.seed.json
 *.seed.csv
 
+# Test outputs and screenshots
+test-results/
+playwright-report/
+frontend/output/
+tests/e2e/test-results/
+
 # IDE and OS files
 .vscode/
 .idea/

@@ -4,7 +4,7 @@ import { z } from 'zod'
 export const classroom = z.object({
   id: z.string(),
   name: z.string().trim().min(1),
-  code: z.string().optional(),
+  code: z.string().nullish(),
 })
 export const assignment = z.object({
   id: z.string(),
@@ -20,7 +20,8 @@ export const snapshot = z.object({
 })
 export const insights = z.array(
   z.object({
-    label: z.enum(['sign', 'units', 'distribution']),
+    label: z.string().min(1),
+    categoryLabel: z.string().nullable().optional(),
     count: z.number().int().nonnegative().nullable(),
   }),
 )

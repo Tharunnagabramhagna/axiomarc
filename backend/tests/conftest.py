@@ -14,6 +14,7 @@ def test_settings() -> Settings:
     """Return isolated test settings with a dummy secret key."""
     return Settings(
         app_env="test",
+        database_url="sqlite:///:memory:",
         gemini_api_key="AIzaDummySecretKeyForUnitTestsOnly12345",
         gemini_model="gemini-3.5-flash-lite",
         cors_origins=["http://localhost:5173"],

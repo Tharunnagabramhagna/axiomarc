@@ -51,41 +51,66 @@ git merge main
 
 ---
 
-## Agreed API Contracts (Not Yet Implemented)
+## Integrated Application Setup & Running
 
-> **Note:** The endpoints and payloads below document the **agreed API contract** for integration alignment. They are **not implemented yet** in this initial repository foundation.
+### 1. Backend & Database Setup
 
-### `POST /api/attempts/{id}/check`
-
-Verifies a student's submitted solution steps. The backend controls verification, attempt counts, and answer unlocking, and must never include the final answer in a locked response.
-
-**Request:**
-
-```json
-{
-  "lines": ["2x+3=11", "2x=14"],
-  "language": "en"
-}
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r backend/requirements.txt
+alembic upgrade head
 ```
 
-**Response:**
+Copy `backend/.env.example` to `backend/.env` and optionally set `GEMINI_API_KEY` for handwritten photo OCR (`/api/tutor/extract`). Never commit `backend/.env` or real secrets.
 
-```json
-{
-  "status": "incorrect",
-  "firstWrongLine": 2,
-  "category": "SIGN_ERROR",
-  "hint": "What should you subtract from both sides?",
-  "answerLocked": true,
-  "explanation": "Removing +3 requires subtracting 3 from both sides, not adding it.",
-  "verification": "symbolic"
-}
+### 2. Frontend Build & Development
+
+```powershell
+cd frontend
+npm ci
+npm run build
 ```
 
-### Other Planned Endpoints
+- **Full-stack production server** (serves both `/api/*` and built `frontend/dist/`):
 
-- `POST /api/attempts/{id}/reveal`
-- `GET /api/health`
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+
+- **Frontend dev server with `/api` proxy** (run alongside `uvicorn` on port `8000`):
+
+```powershell
+cd frontend
+npm run dev
+```
+
+### 3. Verification & Test Suites
+
+```powershell
+# Database, backend, and cross-module API integration tests
+.\.venv\Scripts\python.exe -m pytest database/tests backend/tests tests -v
+
+# Frontend lint, typecheck, build, and Playwright fixture suite
+cd frontend
+npm run format:check
+npm run typecheck
+npm run lint
+npm run build
+npm test
+
+# Live full-stack browser E2E test (FastAPI + SQLite + SymPy + built React UI)
+.\frontend\node_modules\.bin\playwright.cmd test --config=tests\e2e\playwright.live.config.ts
+```
+
+---
+
+## Implemented API Endpoints
+
+- **Auth & Profile:** `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/me`, `PATCH /api/me` (`HttpOnly` cookie sessions)
+- **Classrooms & Assignments:** `GET /api/classes`, `POST /api/classes`, `POST /api/classes/join`, `POST /api/assignments/draft`, `POST /api/assignments/{id}/publish`
+- **Tutor & Verification:** `POST /api/tutor/extract`, `POST /api/attempts`, `POST /api/attempts/task`, `GET /api/attempts/{id}`, `PATCH /api/attempts/{id}`, `POST /api/attempts/{id}/confirm`, `POST /api/attempts/{id}/check`, `POST /api/attempts/{id}/reveal`, `POST /api/attempts/{id}/submit`
+- **History & Insights:** `GET /api/history?mode=class|private`, `GET /api/classes/{id}/insights`, `GET /api/health`
 
 ---
 

@@ -2,14 +2,80 @@ import { z } from 'zod'
 import { request, ApiError, fixtureMode } from './http'
 import type { Language } from './session'
 
-import { attempt, work, type Work } from './work'
+import { attempt, work, type Attempt, type Work } from './work'
 export { attempt, type Work, type Attempt } from './work'
+
 const transcription = z.object({
   problem: z.string().min(1),
   lines: z.array(z.string()),
   uncertain: z.array(z.string().min(1)),
 })
 export type Transcription = z.infer<typeof transcription>
+
+const liveSummary = z.object({
+  id: z.string().min(1),
+  mode: z.enum(['class', 'private']),
+  assignmentId: z.string().nullable().optional(),
+  questionId: z.string().nullable().optional(),
+  problemText: z.string(),
+  lines: z.array(z.string()),
+  isConfirmed: z.boolean().optional(),
+  status: z.enum(['draft', 'in_progress', 'submitted']),
+  version: z.number().int().min(1),
+})
+
+const liveHistory = z.object({
+  mode: z.enum(['class', 'private']),
+  items: z.array(liveSummary),
+})
+
+const liveExtract = z.object({
+  extractionStatus: z.enum(['extracted', 'unreadable', 'unavailable']),
+  problemText: z.string(),
+  equations: z.array(z.string()),
+  lines: z.array(z.string()),
+  uncertainSpans: z.array(
+    z.object({
+      line: z.number().int().positive(),
+      text: z.string().min(1),
+      reason: z.string().nullable().optional(),
+    }),
+  ),
+})
+
+const liveReveal = z.object({
+  attemptId: z.string(),
+  answerLocked: z.boolean(),
+  finalAnswer: z.string().nullable().optional(),
+  reason: z.string().nullable().optional(),
+})
+
+const liveSubmit = z.object({
+  attemptId: z.string(),
+  status: z.enum(['draft', 'in_progress', 'submitted']),
+  version: z.number().int().min(1).optional(),
+})
+
+function toAttempt(summary: z.infer<typeof liveSummary>): Attempt {
+  return {
+    id: summary.id,
+    problem: summary.problemText,
+    lines: summary.lines.length ? summary.lines : [''],
+    task:
+      summary.mode === 'class'
+        ? (summary.assignmentId ?? 'class') + ':' + (summary.questionId ?? '0')
+        : null,
+    version: summary.version,
+    submitted: summary.status === 'submitted',
+  }
+}
+
+function extractEquations(problemText: string): string[] {
+  const trimmed = problemText.trim()
+  if (!trimmed || !trimmed.includes('=')) return []
+  return [trimmed]
+}
+
 const incorrect = z.object({
   status: z.literal('incorrect'),
   firstWrongLine: z.number().int().positive(),
@@ -29,6 +95,9 @@ const liveCheck = z.discriminatedUnion('status', [
     answerLocked: z.boolean(),
     explanation: z.string().nullable().optional(),
     verification: z.string().nullable().optional(),
+    attemptCount: z.number().int().nonnegative().optional(),
+    hintProgress: z.number().int().nonnegative().optional(),
+    hintLadderCompleted: z.boolean().optional(),
   }),
   z.object({
     status: z.literal('correct'),
@@ -61,20 +130,141 @@ export async function scenario<T>(
   )
 }
 export const study = {
-  load: (id: string, signal: AbortSignal) =>
-    scenario('load', attempt, { id }, signal),
-  history: (assigned: boolean, signal: AbortSignal) =>
-    scenario('history', attempt.array(), { assigned }, signal),
+  load: async (id: string, signal: AbortSignal) => {
+    if (fixtureMode) return scenario('load', attempt, { id }, signal)
+    const raw = await request(
+      '/api/attempts/' + encodeURIComponent(id),
+      'GET',
+      liveSummary,
+      undefined,
+      signal,
+    )
+    return toAttempt(raw)
+  },
+  task: async (task: string, signal: AbortSignal) => {
+    if (fixtureMode) return scenario('task', attempt, { task }, signal)
+    const raw = await request(
+      '/api/attempts/task',
+      'POST',
+      liveSummary,
+      { task },
+      signal,
+    )
+    return toAttempt(raw)
+  },
+  history: async (assigned: boolean, signal: AbortSignal) => {
+    if (fixtureMode)
+      return scenario('history', attempt.array(), { assigned }, signal)
+    const raw = await request(
+      '/api/history?mode=' + (assigned ? 'class' : 'private'),
+      'GET',
+      liveHistory,
+      undefined,
+      signal,
+    )
+    return raw.items.map(toAttempt)
+  },
   example: (name: string, signal?: AbortSignal) =>
     scenario('example', work, { name }, signal),
-  save: (value: Work, id: string, version: number, signal?: AbortSignal) =>
-    scenario('save', attempt, { ...value, id, version }, signal),
-  submit: (id: string, version: number, signal?: AbortSignal) =>
-    scenario('submit', attempt, { id, version }, signal),
-  extract: (file: File, signal: AbortSignal) => {
+  save: async (
+    value: Work,
+    id: string,
+    version: number,
+    signal?: AbortSignal,
+  ) => {
+    if (fixtureMode)
+      return scenario('save', attempt, { ...value, id, version }, signal)
+    const cleanLines = value.lines.map((l) => l.trim()).filter(Boolean)
+    const equations = extractEquations(value.problem)
+    if (version === 0) {
+      const created = await request(
+        '/api/attempts',
+        'POST',
+        liveSummary,
+        {
+          id,
+          mode: 'private',
+          problemText: value.problem.trim(),
+          equations,
+          lines: cleanLines,
+        },
+        signal,
+      )
+      const confirmed = await request(
+        '/api/attempts/' + encodeURIComponent(created.id) + '/confirm',
+        'POST',
+        liveSummary,
+        {
+          problemText: value.problem.trim(),
+          equations,
+          lines: cleanLines,
+        },
+        signal,
+      )
+      return toAttempt(confirmed)
+    }
+    const updated = await request(
+      '/api/attempts/' + encodeURIComponent(id),
+      'PATCH',
+      liveSummary,
+      {
+        problemText: value.problem.trim(),
+        equations,
+        lines: cleanLines,
+        expectedVersion: version,
+      },
+      signal,
+    )
+    return toAttempt(updated)
+  },
+  submit: async (id: string, version: number, signal?: AbortSignal) => {
+    if (fixtureMode) return scenario('submit', attempt, { id, version }, signal)
+    await request(
+      '/api/attempts/' + encodeURIComponent(id) + '/submit',
+      'POST',
+      liveSubmit,
+      undefined,
+      signal,
+    )
+    const latest = await request(
+      '/api/attempts/' + encodeURIComponent(id),
+      'GET',
+      liveSummary,
+      undefined,
+      signal,
+    )
+    return toAttempt(latest)
+  },
+  extract: async (file: File, signal: AbortSignal) => {
     const form = new FormData()
-    form.append('image', file)
-    return scenario('extract', transcription, form, signal)
+    if (fixtureMode) {
+      form.append('image', file)
+      return scenario('extract', transcription, form, signal)
+    }
+    form.append('file', file)
+    const raw = await request(
+      '/api/tutor/extract',
+      'POST',
+      liveExtract,
+      form,
+      signal,
+    )
+    if (raw.extractionStatus === 'unreadable') {
+      throw new ApiError('unreadable', 422)
+    }
+    if (raw.extractionStatus === 'unavailable') {
+      throw new ApiError('unavailable', 503)
+    }
+    const problem =
+      raw.problemText.trim() || raw.equations[0]?.trim() || raw.lines[0] || ''
+    if (!problem) {
+      throw new ApiError('unreadable', 422)
+    }
+    return {
+      problem,
+      lines: raw.lines,
+      uncertain: raw.uncertainSpans.map((s) => s.text),
+    }
   },
   async check(
     id: string,
@@ -103,12 +293,16 @@ export const study = {
       } else if (raw.status === 'correct') {
         result = { status: 'correct', answerLocked: raw.answerLocked }
       } else {
+        const revealReady =
+          !raw.answerLocked ||
+          raw.hintLadderCompleted === true ||
+          (raw.attemptCount ?? 0) >= 3
         result = {
           status: 'incorrect',
           firstWrongLine: raw.firstWrongLine,
           category: raw.categoryLabel ?? raw.category ?? 'ERROR',
           hint: raw.hint ?? '',
-          answerLocked: raw.answerLocked,
+          answerLocked: !revealReady,
           ...(raw.explanation ? { explanation: raw.explanation } : {}),
           ...(raw.verification ? { verification: raw.verification } : {}),
         }
@@ -120,12 +314,27 @@ export const study = {
     return result
   },
   async reveal(id: string, signal: AbortSignal) {
-    if (!fixtureMode) throw new ApiError('unavailable')
-    return scenario(
-      'reveal/' + encodeURIComponent(id),
-      z.object({ answerLocked: z.literal(false), answer: z.string().min(1) }),
+    if (fixtureMode) {
+      return scenario(
+        'reveal/' + encodeURIComponent(id),
+        z.object({ answerLocked: z.literal(false), answer: z.string().min(1) }),
+        {},
+        signal,
+      )
+    }
+    const raw = await request(
+      '/api/attempts/' + encodeURIComponent(id) + '/reveal',
+      'POST',
+      liveReveal,
       {},
       signal,
     )
+    if (raw.answerLocked || !raw.finalAnswer) {
+      throw new ApiError('denied', 403)
+    }
+    return {
+      answerLocked: false as const,
+      answer: raw.finalAnswer,
+    }
   },
 }

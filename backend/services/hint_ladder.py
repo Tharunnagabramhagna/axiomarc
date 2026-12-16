@@ -118,7 +118,7 @@ def solve_confirmed_final_answer(
     lines: list[str],
 ) -> str | None:
     """Compute final answer from confirmed equation ONLY after unlock eligibility passes."""
-    candidates = equations or lines
+    candidates = list(equations) + list(lines)
     for raw in candidates:
         try:
             parsed = parse_math_line(raw)

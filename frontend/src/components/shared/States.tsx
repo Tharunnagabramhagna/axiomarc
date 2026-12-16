@@ -144,6 +144,10 @@ export function Failure({
       'This item changed. Reopen it before saving again.',
       'यह काम बदल गया है। सहेजने से पहले फिर खोलें।',
     ),
+    duplicate: t(
+      'An account with this email already exists.',
+      'इस ईमेल से पहले से एक खाता मौजूद है।',
+    ),
     failed: t(
       'The request failed. Please try again.',
       'अनुरोध विफल रहा। फिर कोशिश करें।',

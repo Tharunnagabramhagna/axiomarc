@@ -66,6 +66,7 @@ def _to_summary(record: AttemptRecord) -> AttemptSummary:
         attemptCount=record.attempt_count,
         hintProgress=record.hint_progress,
         answerLocked=record.answer_locked,
+        version=record.version,
         createdAt=record.created_at,
         updatedAt=record.updated_at,
         submittedAt=record.submitted_at,
@@ -114,7 +115,7 @@ class AttemptService:
         cleaned_equations = [e.strip() for e in payload.equations if e.strip()]
         cleaned_lines = [line.strip() for line in payload.lines if line.strip()]
         record = AttemptRecord(
-            id=str(uuid4()),
+            id=payload.id.strip() if payload.id and payload.id.strip() else str(uuid4()),
             owner_id=actor_id,
             mode=payload.mode,
             class_id=payload.classId,
@@ -129,6 +130,7 @@ class AttemptService:
             attempt_count=0,
             hint_progress=0,
             answer_locked=True,
+            version=1,
             created_at=now,
             updated_at=now,
         )
@@ -151,6 +153,14 @@ class AttemptService:
                 message="Submitted attempts cannot be modified.",
                 status_code=status.HTTP_409_CONFLICT,
             )
+
+        if payload.expectedVersion is not None and record.version != payload.expectedVersion:
+            raise AppError(
+                code="VERSION_CONFLICT",
+                message="This attempt changed. Reopen it before saving again.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+        record.expected_version = payload.expectedVersion
 
         if payload.language is not None:
             record.language = payload.language
@@ -176,6 +186,7 @@ class AttemptService:
                 record.extracted_lines = cleaned_lines
 
         record.updated_at = _utcnow()
+        record.bump_version = True
         saved = await self._repo.save_attempt(record)
         return _to_summary(saved)
 
@@ -200,6 +211,7 @@ class AttemptService:
         if record.status == "draft":
             record.status = "in_progress"
         record.updated_at = _utcnow()
+        record.bump_version = True
 
         saved = await self._repo.save_attempt(record)
         return _to_summary(saved)
@@ -308,19 +320,21 @@ class AttemptService:
             )
 
         final_answer = solve_confirmed_final_answer(
-            record.confirmed_equations, record.confirmed_lines
+            list(record.confirmed_equations)
+            + ([record.confirmed_problem_text] if record.confirmed_problem_text else []),
+            record.confirmed_lines,
         )
         record.answer_locked = False
         record.updated_at = _utcnow()
-        await self._repo.save_attempt(record)
+        saved = await self._repo.save_attempt(record)
 
         return AttemptRevealResponse(
-            attemptId=record.id,
+            attemptId=saved.id,
             answerLocked=False,
             finalAnswer=final_answer,
             reason=(
                 "Unlocked after 3 genuine attempts."
-                if record.attempt_count >= 3
+                if saved.attempt_count >= 3
                 else "Unlocked after completing the hint ladder."
             ),
         )
@@ -328,15 +342,23 @@ class AttemptService:
     async def submit_attempt(self, attempt_id: str, actor_id: str) -> AttemptSubmitResponse:
         """Finalize an owned attempt submission."""
         record = await self._get_owned_attempt(attempt_id, actor_id)
+        if record.status == "submitted":
+            raise AppError(
+                code="ATTEMPT_ALREADY_SUBMITTED",
+                message="Attempt has already been submitted.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
         now = _utcnow()
         record.status = "submitted"
         record.submitted_at = now
         record.updated_at = now
-        await self._repo.save_attempt(record)
+        record.bump_version = True
+        saved = await self._repo.save_attempt(record)
         return AttemptSubmitResponse(
-            attemptId=record.id,
+            attemptId=saved.id,
             status="submitted",
             submittedAt=now,
+            version=saved.version,
         )
 
     async def list_history(self, actor_id: str, mode: HistoryMode) -> HistoryResponse:

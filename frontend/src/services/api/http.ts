@@ -13,6 +13,7 @@ export class ApiError extends Error {
       | 'unreadable'
       | 'code'
       | 'conflict'
+      | 'duplicate'
       | 'failed',
     public status = 0,
   ) {
@@ -70,7 +71,9 @@ export async function request<T>(
           : status === 403
             ? 'denied'
             : status === 409
-              ? 'conflict'
+              ? path.endsWith('/register')
+                ? 'duplicate'
+                : 'conflict'
               : status === 422 && path.endsWith('/extract')
                 ? 'unreadable'
                 : status === 404 && path.endsWith('/join')

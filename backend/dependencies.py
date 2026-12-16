@@ -1,53 +1,182 @@
-"""FastAPI dependency providers for settings, user context, repositories, and services."""
+"""FastAPI dependency providers for settings, database sessions, user context, and services."""
 
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal
+from typing import Iterator, Literal
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request, status
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from backend.core.config import Settings, get_settings
+from backend.core.errors import AppError
+from backend.core.security import hash_session_token
 from backend.services.attempt_repository import AttemptRepository, InsightsRepository
 from backend.services.attempt_service import AttemptService
+from backend.services.database_repository import DatabaseAttemptRepository
 from backend.services.in_memory_repository import InMemoryAttemptRepository
 from backend.services.insights_service import InsightsService
 from backend.services.tutor_service import TutorService
+from database.connection import DATABASE_URL as DEFAULT_DATABASE_URL
+from database.models import Base
+from database.queries import get_session_with_user
 
 
 @dataclass(frozen=True)
 class UserContext:
-    """Authenticated actor resolved from session/auth layer."""
+    """Authenticated actor resolved from server-side HttpOnly session."""
 
     user_id: str
     role: Literal["student", "teacher"] = "student"
+    name: str = ""
+    language: Literal["en", "hi"] | None = None
 
 
-def get_app_settings() -> Settings:
-    """Provide cached server-side application settings."""
-    return get_settings()
+def get_app_settings(request: Request) -> Settings:
+    """Provide application settings attached to the app or cached global settings."""
+    app_settings = getattr(request.app.state, "settings", None)
+    return app_settings if isinstance(app_settings, Settings) else get_settings()
 
 
-async def get_current_user(
-    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
-    x_user_role: str | None = Header(default=None, alias="X-User-Role"),
-) -> UserContext:
-    """Resolve current user context (replaced by HttpOnly session lookup when auth is wired)."""
-    user_id = x_user_id.strip() if x_user_id and x_user_id.strip() else "student-local"
-    role: Literal["student", "teacher"] = "teacher" if x_user_role == "teacher" else "student"
-    return UserContext(user_id=user_id, role=role)
+@lru_cache(maxsize=4)
+def _build_session_factory(database_url: str) -> sessionmaker[Session]:
+    kwargs: dict[str, object] = {}
+    if database_url.startswith("sqlite"):
+        kwargs["connect_args"] = {"check_same_thread": False}
+        if database_url == "sqlite:///:memory:":
+            kwargs["poolclass"] = StaticPool
+
+    engine = create_engine(database_url, **kwargs)
+    if database_url.startswith("sqlite"):
+
+        @event.listens_for(engine, "connect")
+        def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
-@lru_cache
-def get_attempt_repository() -> AttemptRepository:
-    """Provide the attempt repository (in-memory until database/ is integrated)."""
-    return InMemoryAttemptRepository()
+def get_session_factory(
+    settings: Settings = Depends(get_app_settings),
+) -> sessionmaker[Session]:
+    """Provide SQLAlchemy sessionmaker for the configured database URL."""
+    url = settings.resolved_database_url(DEFAULT_DATABASE_URL)
+    return _build_session_factory(url)
+
+
+def get_db_session(
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> Iterator[Session]:
+    """Yield a scoped SQLAlchemy database session per request."""
+    db = session_factory()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def get_attempt_repository(
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+) -> AttemptRepository:
+    """Provide the SQLAlchemy-backed attempt repository."""
+    return DatabaseAttemptRepository(session_factory)
 
 
 def get_insights_repository(
     attempt_repo: AttemptRepository = Depends(get_attempt_repository),
 ) -> InsightsRepository:
-    """Provide the insights repository (in-memory until database/ is integrated)."""
+    """Provide the insights repository."""
     return attempt_repo  # type: ignore[return-value]
+
+
+async def get_authenticated_user(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+    db: Session = Depends(get_db_session),
+) -> UserContext:
+    """Resolve authenticated user strictly from HttpOnly session cookie."""
+    raw_token = request.cookies.get(settings.session_cookie_name)
+    if not raw_token:
+        raise AppError(
+            code="UNAUTHORIZED",
+            message="Authentication required.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+    resolved = get_session_with_user(db, hash_session_token(raw_token))
+    if resolved is None:
+        raise AppError(
+            code="SESSION_EXPIRED",
+            message="Session expired. Sign in again.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+    _session_row, user = resolved
+    role: Literal["student", "teacher"] = (
+        "teacher" if user.role == "teacher" else "student"
+    )
+    lang: Literal["en", "hi"] | None = (
+        "hi" if user.language == "hi" else ("en" if user.language == "en" else None)
+    )
+    return UserContext(
+        user_id=str(user.id),
+        role=role,
+        name=user.name or user.email.split("@")[0],
+        language=lang,
+    )
+
+
+async def get_current_user(
+    request: Request,
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    x_user_role: str | None = Header(default=None, alias="X-User-Role"),
+    settings: Settings = Depends(get_app_settings),
+    db: Session = Depends(get_db_session),
+    attempt_repo: AttemptRepository = Depends(get_attempt_repository),
+) -> UserContext:
+    """Resolve current user via HttpOnly session cookie (header fallback for unit tests only)."""
+    raw_token = request.cookies.get(settings.session_cookie_name)
+    if raw_token:
+        resolved = get_session_with_user(db, hash_session_token(raw_token))
+        if resolved is None:
+            raise AppError(
+                code="SESSION_EXPIRED",
+                message="Session expired. Sign in again.",
+                status_code=status.HTTP_401_UNAUTHORIZED,
+            )
+        _session_row, user = resolved
+        role: Literal["student", "teacher"] = (
+            "teacher" if user.role == "teacher" else "student"
+        )
+        lang: Literal["en", "hi"] | None = (
+            "hi"
+            if user.language == "hi"
+            else ("en" if user.language == "en" else None)
+        )
+        return UserContext(
+            user_id=str(user.id),
+            role=role,
+            name=user.name or user.email.split("@")[0],
+            language=lang,
+        )
+
+    # Header identity fallback is strictly scoped to isolated unit tests with InMemoryAttemptRepository.
+    if settings.app_env == "test" and isinstance(
+        attempt_repo, InMemoryAttemptRepository
+    ):
+        user_id = (
+            x_user_id.strip() if x_user_id and x_user_id.strip() else "student-local"
+        )
+        role = "teacher" if x_user_role == "teacher" else "student"
+        return UserContext(user_id=user_id, role=role)
+
+    raise AppError(
+        code="UNAUTHORIZED",
+        message="Authentication required.",
+        status_code=status.HTTP_401_UNAUTHORIZED,
+    )
 
 
 def get_tutor_service(

@@ -56,7 +56,19 @@ class _Token:
     value: str
 
 
+_UNICODE_REPLACEMENTS = str.maketrans(
+    {
+        "²": "^2",
+        "³": "^3",
+        "−": "-",
+        "×": "*",
+        "÷": "/",
+    }
+)
+
+
 def _tokenize(text: str) -> list[_Token]:
+    text = text.translate(_UNICODE_REPLACEMENTS)
     if len(text) > _MAX_LINE_LENGTH:
         raise UnsupportedMathError("Line exceeds maximum supported length.")
 

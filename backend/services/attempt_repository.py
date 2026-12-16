@@ -33,6 +33,9 @@ class AttemptRecord:
     hint_progress: int = 0
     last_checked_lines: list[str] = field(default_factory=list)
     answer_locked: bool = True
+    version: int = 1
+    expected_version: int | None = None
+    bump_version: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
     submitted_at: datetime | None = None

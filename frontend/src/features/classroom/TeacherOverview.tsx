@@ -26,7 +26,7 @@ import type { Assignment } from '../../services/api/school'
 import './school.css'
 
 export default function TeacherOverview({ account }: { account: Account }) {
-  const { t } = useLocale()
+  const { t, lang } = useLocale()
   const [createOpen, setCreateOpen] = useState(false)
   const [draft, setDraft] = useState<Assignment>()
 
@@ -39,16 +39,34 @@ export default function TeacherOverview({ account }: { account: Account }) {
   const firstRoom = rooms[0]
 
   const insights = useQuery({
-    queryKey: ['insights', firstRoom?.id ?? '', ''],
-    queryFn: ({ signal }) => classroomApi.insights(firstRoom!.id, '', signal),
+    queryKey: ['insights', firstRoom?.id ?? '', '', lang],
+    queryFn: ({ signal }) =>
+      classroomApi.insights(firstRoom!.id, '', signal, lang),
     enabled: !!firstRoom,
+    staleTime: 0,
   })
 
-  const labels = {
+  const labels: Record<string, string> = {
     sign: t('Sign error', 'चिह्न की गलती'),
     units: t('Unit conversion', 'इकाई परिवर्तन'),
     distribution: t('Distribution', 'वितरण नियम'),
+    SIGN_ERROR: t('Sign error', 'चिह्न त्रुटि'),
+    OPERATION_ERROR: t('Operation error', 'संक्रिया त्रुटि'),
+    FACTORING_ERROR: t('Factoring error', 'गुणनखंड त्रुटि'),
+    EQUIVALENCE_ERROR: t('Equivalence error', 'समतुल्यता त्रुटि'),
+    ARITHMETIC_ERROR: t('Arithmetic error', 'अंकगणित त्रुटि'),
+    UNSUPPORTED_STEP: t('Unsupported step', 'असमर्थित चरण'),
   }
+  const formatInsightLabel = (row: {
+    label: string
+    categoryLabel?: string | null | undefined
+  }) =>
+    row.categoryLabel ??
+    labels[row.label] ??
+    row.label
+      .toLowerCase()
+      .replaceAll('_', ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase())
 
   function newAssignment() {
     if (!firstRoom) return
@@ -220,7 +238,7 @@ export default function TeacherOverview({ account }: { account: Account }) {
                 <div className="flow" style={{ gap: '12px' }}>
                   {(insights.data ?? []).map((row) => (
                     <div key={row.label} className="row spread">
-                      <span>{labels[row.label]}</span>
+                      <span>{formatInsightLabel(row)}</span>
                       {row.count !== null ? (
                         <strong>
                           {row.count} {t('students', 'छात्र')}

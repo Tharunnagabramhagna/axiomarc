@@ -17,6 +17,7 @@ VerificationMethod = Literal["symbolic", "unverified"]
 class AttemptCreateRequest(BaseModel):
     """Start a new class or private practice attempt."""
 
+    id: str | None = Field(default=None, min_length=1, max_length=64)
     mode: AttemptMode = "private"
     classId: str | None = None
     assignmentId: str | None = None
@@ -35,6 +36,7 @@ class AttemptUpdateRequest(BaseModel):
     equations: list[str] | None = Field(default=None, max_length=50)
     lines: list[str] | None = Field(default=None, max_length=50)
     language: Language | None = None
+    expectedVersion: int | None = Field(default=None, ge=0)
 
 
 class AttemptConfirmRequest(BaseModel):
@@ -81,6 +83,7 @@ class AttemptSummary(BaseModel):
     attemptCount: int = Field(default=0, ge=0)
     hintProgress: int = Field(default=0, ge=0)
     answerLocked: bool = True
+    version: int = Field(default=1, ge=1)
     createdAt: datetime | None = None
     updatedAt: datetime | None = None
     submittedAt: datetime | None = None
@@ -136,3 +139,4 @@ class AttemptSubmitResponse(BaseModel):
     attemptId: str
     status: AttemptStatus = "submitted"
     submittedAt: datetime
+    version: int = Field(default=1, ge=1)

@@ -42,6 +42,7 @@ test('accessibility scans across public and student routes in light and dark the
   await page.goto('/sign-in')
   await assertAccessible(page, 'sign-in-dark')
   await page.getByRole('button', { name: 'Light theme' }).click()
+  await page.waitForTimeout(300)
   await assertAccessible(page, 'sign-in-light')
   await capture(page, 'sign-in-light')
 

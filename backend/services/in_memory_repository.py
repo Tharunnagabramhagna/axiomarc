@@ -20,16 +20,38 @@ class InMemoryAttemptRepository:
         self._class_owners[class_id] = teacher_id
 
     async def create_attempt(self, record: AttemptRecord) -> AttemptRecord:
-        self._records[record.id] = deepcopy(record)
-        return deepcopy(record)
+        saved = deepcopy(record)
+        saved.expected_version = None
+        saved.bump_version = False
+        self._records[saved.id] = saved
+        return deepcopy(saved)
 
     async def get_attempt(self, attempt_id: str) -> AttemptRecord | None:
         record = self._records.get(attempt_id)
         return deepcopy(record) if record is not None else None
 
     async def save_attempt(self, record: AttemptRecord) -> AttemptRecord:
-        self._records[record.id] = deepcopy(record)
-        return deepcopy(record)
+        existing = self._records.get(record.id)
+        if (
+            existing is not None
+            and record.expected_version is not None
+            and existing.version != record.expected_version
+        ):
+            from fastapi import status
+            from backend.core.errors import AppError
+
+            raise AppError(
+                code="VERSION_CONFLICT",
+                message="This attempt was modified elsewhere.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+        saved = deepcopy(record)
+        current_ver = existing.version if existing is not None else saved.version
+        saved.version = current_ver + 1 if record.bump_version else current_ver
+        saved.expected_version = None
+        saved.bump_version = False
+        self._records[saved.id] = saved
+        return deepcopy(saved)
 
     async def list_attempts_by_owner(
         self, owner_id: str, mode: AttemptMode

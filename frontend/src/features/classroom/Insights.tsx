@@ -13,20 +13,34 @@ export function Insights({
   room: string
   items: Assignment[]
 }) {
-  const { t } = useLocale()
+  const { t, lang } = useLocale()
   const filterId = useId()
   const [filter, setFilter] = useState('')
   const result = useQuery({
-    queryKey: ['insights', room, filter],
-    queryFn: ({ signal }) => classroomApi.insights(room, filter, signal),
+    queryKey: ['insights', room, filter, lang],
+    queryFn: ({ signal }) => classroomApi.insights(room, filter, signal, lang),
+    staleTime: 0,
   })
   const rows = result.data ?? []
   const max = Math.max(1, ...rows.map((r) => r.count ?? 0))
-  const labels = {
+  const labels: Record<string, string> = {
     sign: t('Sign error', 'चिह्न की गलती'),
     units: t('Unit conversion', 'इकाई परिवर्तन'),
     distribution: t('Distribution', 'वितरण नियम'),
+    SIGN_ERROR: t('Sign error', 'चिह्न त्रुटि'),
+    OPERATION_ERROR: t('Operation error', 'संक्रिया त्रुटि'),
+    FACTORING_ERROR: t('Factoring error', 'गुणनखंड त्रुटि'),
+    EQUIVALENCE_ERROR: t('Equivalence error', 'समतुल्यता त्रुटि'),
+    ARITHMETIC_ERROR: t('Arithmetic error', 'अंकगणित त्रुटि'),
+    UNSUPPORTED_STEP: t('Unsupported step', 'असमर्थित चरण'),
   }
+  const formatLabel = (row: (typeof rows)[number]) =>
+    row.categoryLabel ??
+    labels[row.label] ??
+    row.label
+      .toLowerCase()
+      .replaceAll('_', ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase())
   const visibleCount = rows.filter((r) => r.count !== null).length
   const suppressedCount = rows.length - visibleCount
 
@@ -105,7 +119,7 @@ export function Insights({
               {rows.map((r) => (
                 <tr key={r.label}>
                   <th scope="row">
-                    {labels[r.label]}
+                    {formatLabel(r)}
                     {r.count !== null && (
                       <span className="meter" aria-hidden="true">
                         <span style={{ width: (100 * r.count) / max + '%' }} />

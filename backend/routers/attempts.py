@@ -1,8 +1,16 @@
 """Attempt lifecycle, confirmation, step checking, reveal, and submission router."""
 
 from fastapi import APIRouter, Depends, Path, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from backend.dependencies import UserContext, get_attempt_service, get_current_user
+from backend.core.errors import AppError
+from backend.dependencies import (
+    UserContext,
+    get_attempt_service,
+    get_current_user,
+    get_db_session,
+)
 from backend.schemas.attempts import (
     AttemptCheckRequest,
     AttemptCheckResponse,
@@ -13,7 +21,9 @@ from backend.schemas.attempts import (
     AttemptSummary,
     AttemptUpdateRequest,
 )
+from backend.schemas.classes import AttemptTaskRequest
 from backend.services.attempt_service import AttemptService
+from database.models import Assignment, Attempt, Membership, Question
 
 router = APIRouter(prefix="/attempts", tags=["attempts"])
 
@@ -26,6 +36,116 @@ async def create_attempt(
 ) -> AttemptSummary:
     """Start a new class or private practice attempt awaiting confirmation."""
     return await service.create_attempt(user.user_id, payload)
+
+
+@router.post("/task", response_model=AttemptSummary)
+async def open_task_attempt(
+    payload: AttemptTaskRequest,
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+    service: AttemptService = Depends(get_attempt_service),
+) -> AttemptSummary:
+    """Open or resume an assignment question attempt from '<assignmentId>:<index>'."""
+    if user.role != "student":
+        raise AppError(
+            code="FORBIDDEN",
+            message="Only students can open assignment tasks.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    if ":" not in payload.task:
+        raise AppError(
+            code="INVALID_TASK",
+            message="Task identifier must use '<assignmentId>:<index>' format.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    assignment_ref, idx_str = payload.task.rsplit(":", 1)
+    if not idx_str.isdigit():
+        raise AppError(
+            code="INVALID_TASK",
+            message="Question index must be a non-negative integer.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    question_index = int(idx_str)
+
+    assignment = db.scalar(
+        select(Assignment).where(Assignment.public_id == assignment_ref.strip())
+    )
+    if assignment is None and assignment_ref.strip().isdigit():
+        assignment = db.get(Assignment, int(assignment_ref.strip()))
+    if assignment is None or assignment.status != "published":
+        raise AppError(
+            code="FORBIDDEN",
+            message="Assignment is unavailable or not published.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+
+    student_id = int(user.user_id)
+    membership = db.scalar(
+        select(Membership).where(
+            Membership.class_id == assignment.class_id,
+            Membership.student_id == student_id,
+        )
+    )
+    if membership is None:
+        raise AppError(
+            code="FORBIDDEN",
+            message="You must join this class to access its assignments.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+
+    questions = list(
+        db.scalars(
+            select(Question)
+            .where(Question.assignment_id == assignment.id)
+            .order_by(Question.id.asc())
+        ).all()
+    )
+    if question_index < 0 or question_index >= len(questions):
+        raise AppError(
+            code="QUESTION_NOT_FOUND",
+            message="Question not found.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    question = questions[question_index]
+
+    existing = db.scalar(
+        select(Attempt)
+        .where(
+            Attempt.student_id == student_id,
+            Attempt.mode == "assignment",
+            Attempt.assignment_id == assignment.id,
+            Attempt.question_id == question.id,
+        )
+        .order_by(Attempt.updated_at.desc(), Attempt.id.desc())
+    )
+    if existing is not None:
+        return await service.get_attempt(
+            existing.public_id or str(existing.id), user.user_id
+        )
+
+    created = await service.create_attempt(
+        user.user_id,
+        AttemptCreateRequest(
+            mode="class",
+            classId=str(assignment.class_id),
+            assignmentId=assignment.public_id or str(assignment.id),
+            questionId=str(question.id),
+            problemText=question.prompt,
+            equations=[question.prompt],
+            lines=[],
+            language=user.language or "en",
+        ),
+    )
+    return await service.confirm_attempt(
+        created.id,
+        user.user_id,
+        AttemptConfirmRequest(
+            problemText=question.prompt,
+            equations=[question.prompt],
+            lines=[],
+            language=user.language or "en",
+        ),
+    )
 
 
 @router.get("/{attempt_id}", response_model=AttemptSummary)

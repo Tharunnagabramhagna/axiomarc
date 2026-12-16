@@ -26,8 +26,6 @@ import { fixtureMode, randomId } from '../../services/api/http'
 import type { Account } from '../../services/api/session'
 import {
   study,
-  scenario,
-  attempt,
   type Attempt,
   type Work,
   type Feedback,
@@ -61,7 +59,7 @@ export default function Tutor({ account }: { account?: Account }) {
   const record = useQuery({
     queryKey: ['attempt', id, task],
     queryFn: ({ signal }) =>
-      id ? study.load(id, signal) : scenario('task', attempt, { task }, signal),
+      id ? study.load(id, signal) : study.task(task!, signal),
     enabled: !!(task || id),
     staleTime: 0,
     gcTime: 0,

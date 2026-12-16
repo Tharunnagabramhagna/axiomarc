@@ -1,4 +1,5 @@
-from sqlalchemy import and_, func, select, update
+from datetime import datetime
+from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -8,6 +9,7 @@ from database.models import (
     Class,
     Membership,
     Question,
+    Session as UserSession,
     StepCheck,
     User,
     utc_now,
@@ -44,15 +46,20 @@ def create_user(
     email: str,
     password_hash: str,
     role: str,
+    name: str = "",
+    language: str | None = None,
 ) -> User:
     """Create and return a user.
 
     Password hashing must happen before calling this function.
     """
+    resolved_name = name.strip() if name and name.strip() else email.strip().split("@")[0]
     user = User(
         email=email.strip().lower(),
         password_hash=password_hash,
         role=role,
+        name=resolved_name,
+        language=language,
     )
 
     db.add(user)
@@ -720,3 +727,97 @@ def get_assignment_misconception_summary(
         }
         for row in rows
     ]
+
+
+def create_session(
+    db: Session,
+    user_id: int,
+    token_hash: str,
+    expires_at: datetime,
+) -> UserSession:
+    """Persist an authenticated session token hash."""
+    session_row = UserSession(
+        user_id=user_id,
+        token_hash=token_hash,
+        expires_at=expires_at,
+    )
+    db.add(session_row)
+    return _commit_and_refresh(db, session_row)
+
+
+def get_session_with_user(
+    db: Session,
+    token_hash: str,
+) -> tuple[UserSession, User] | None:
+    """Return active (non-expired) session and its user for token_hash."""
+    row = db.execute(
+        select(UserSession, User)
+        .join(User, UserSession.user_id == User.id)
+        .where(UserSession.token_hash == token_hash)
+    ).first()
+    if row is None:
+        return None
+    session_row, user = row
+    expires_at = session_row.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=utc_now().tzinfo)
+    if expires_at <= utc_now():
+        db.execute(delete(UserSession).where(UserSession.id == session_row.id))
+        db.commit()
+        return None
+    return session_row, user
+
+
+def delete_session(db: Session, token_hash: str) -> None:
+    """Delete a session by token hash."""
+    db.execute(delete(UserSession).where(UserSession.token_hash == token_hash))
+    db.commit()
+
+
+def update_user_language(db: Session, user_id: int, language: str) -> User:
+    """Update preferred language ('en' or 'hi') for a user."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise ValueError(f"User with id {user_id} does not exist.")
+    user.language = language
+    return _commit_and_refresh(db, user)
+
+
+def get_class_misconception_counts_raw(
+    db: Session,
+    teacher_id: int,
+    class_id: int,
+    assignment_id: int | None = None,
+) -> dict[str, int]:
+    """Return raw distinct-student misconception counts for class attempts (excluding private)."""
+    _require_teacher_owns_class(db, teacher_id, class_id)
+
+    distinct_students = func.count(func.distinct(Attempt.student_id)).label(
+        "affected_student_count"
+    )
+    filters = [
+        Assignment.class_id == class_id,
+        Attempt.mode == "assignment",
+        StepCheck.misconception_category.is_not(None),
+        StepCheck.misconception_category != "",
+    ]
+    if assignment_id is not None:
+        filters.append(Attempt.assignment_id == assignment_id)
+
+    rows = db.execute(
+        select(
+            StepCheck.misconception_category.label("misconception_category"),
+            distinct_students,
+        )
+        .select_from(StepCheck)
+        .join(Attempt, StepCheck.attempt_id == Attempt.id)
+        .join(Assignment, Attempt.assignment_id == Assignment.id)
+        .where(*filters)
+        .group_by(StepCheck.misconception_category)
+        .order_by(StepCheck.misconception_category.asc())
+    ).all()
+
+    return {
+        row.misconception_category: int(row.affected_student_count)
+        for row in rows
+    }
