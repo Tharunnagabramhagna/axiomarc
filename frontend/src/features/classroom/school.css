@@ -1,0 +1,134 @@
+.room-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 26%) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.room-options {
+  display: grid;
+  gap: 6px;
+}
+.room-options button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 12px;
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.room-options button[aria-pressed='true'],
+.room-options button:hover {
+  background: var(--wash);
+  color: var(--accent);
+}
+.overview {
+  gap: 18px;
+}
+.overview-head {
+  display: grid;
+  gap: 4px;
+}
+.eyebrow {
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+.stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.stat-chip {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.stat-chip span {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+.stat-chip strong {
+  color: var(--text);
+  font-size: 1.05rem;
+}
+.suppressed {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+.list-item .tile {
+  flex: none;
+}
+.room-grid table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.room-grid th,
+.room-grid td {
+  padding: 16px 0;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  font-weight: 650;
+}
+.room-grid thead th {
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+.room-grid thead th:last-child,
+.room-grid td {
+  text-align: right;
+  width: 32%;
+}
+.meter {
+  display: block;
+  height: 9px;
+  margin-top: 10px;
+  background: var(--wash);
+  border-radius: 4px;
+}
+.meter span {
+  display: block;
+  height: 100%;
+  background: var(--brand);
+  border-radius: 4px;
+}
+@media (max-width: 920px) {
+  .room-grid {
+    grid-template-columns: 1fr;
+  }
+  .room-options {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .room-options button {
+    font-size: 0.9rem;
+  }
+  .room-grid .panel {
+    gap: 14px;
+  }
+}
+@media (max-width: 480px) {
+  .room-grid .btn {
+    font-size: 0.85rem;
+    padding-inline: 12px;
+  }
+  .room-grid table {
+    font-size: 0.9rem;
+  }
+  .room-grid td {
+    font-size: 0.8rem;
+  }
+}

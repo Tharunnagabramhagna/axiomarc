@@ -1,0 +1,16 @@
+node_modules/
+dist/
+output/
+.vite/
+.playwright-cli/
+coverage/
+*.tsbuildinfo
+*.log
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+.DS_Store
+Thumbs.db

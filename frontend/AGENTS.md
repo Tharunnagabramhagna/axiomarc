@@ -1,0 +1,13 @@
+# AxiomArc frontend guidelines
+
+AxiomArc supports guided maths and physics self-correction in English and Hindi. Keep students in control of their working and respect teacher and student privacy.
+
+- Inspect Git status, branch, README and current code before edits. Work only on `feat/frontend` under `frontend/`. Stop if the branch is missing, a switch risks work or ownership conflicts. Preserve all local and teammate changes. Never merge, rebase, cherry-pick, delete branches, rewrite history, or force-push.
+- Git commit policy (updated by Tarun): Create a local conventional Git commit (`feat(frontend): ...`, `fix(frontend): ...`, etc.) after every completed phase or meaningful, independently verified milestone. Run formatting, typecheck, lint, build, and relevant tests before committing. Stage only intended `frontend/` files (never credentials, secrets, `node_modules/`, `dist/`, `output/`, or temp artifacts). Never push without explicit user approval.
+- Read `docs/DEVELOPMENT_HANDOFF.md` first. Update `docs/DEVELOPMENT_HANDOFF.md` at every checkpoint with the result, actual checks, open questions, and next action.
+- Use official PS-4 for requirements, then the Technical Handoff for proposed contracts, Team Plan for scope and owners, and General chat for decisions. Check the code to establish implementation. Flag conflicts and unavailable sources. Never infer working endpoints from plans.
+- Keep composition in `src/app/`, domain work in `src/features/<feature>/` and reusable UI in `src/components/`. Add folders only with real consumers. Follow the architecture and brand notes in `docs/`.
+- Use npm and keep `package-lock.json` in sync. Add stable dependencies only for approved work. Use strict TypeScript, clear module boundaries, semantic HTML and shared tokens. Avoid unjustified `any`, speculative abstractions and dead code.
+- Backend decisions govern checks, permissions and answer reveal. Never unlock locally. Report unavailable APIs honestly. Keep labeled development fixtures isolated and opt-in. Never fall back to fixtures on a live request failure. Keep credentials and student data out of code, logs and docs. All Vite client variables are public.
+- Check contrast, visible focus, keyboard use, reduced motion, narrow screens and both themes. Preserve progress through language changes. See `docs/ARCHITECTURE.md` before implementing capture or learning flows.
+- Run typecheck, lint, format:check, build and applicable tests from `frontend/`. Add targeted tests as behavior lands. Inspect dev and built UI for visual changes, report emulation separately from device tests, and review Git diff and untracked paths before handoff.

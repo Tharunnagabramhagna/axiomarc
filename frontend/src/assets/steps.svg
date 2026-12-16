@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 290" fill="none">
+  <defs>
+    <pattern id="grid" width="76" height="24" patternUnits="userSpaceOnUse" x="32" y="19">
+      <path d="M0 0 76 24M0 24 76 0" stroke="#8792e9" stroke-width=".8" opacity=".55"/>
+    </pattern>
+    <radialGradient id="fade">
+      <stop offset=".3" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="plane">
+      <ellipse cx="260" cy="190" rx="259" ry="100" fill="url(#fade)"/>
+    </mask>
+    <linearGradient id="front" x2="1" y2="1">
+      <stop stop-color="#898aff"/>
+      <stop offset="1" stop-color="#5554ed"/>
+    </linearGradient>
+    <linearGradient id="side" x2=".9" y2="1">
+      <stop stop-color="#554eea"/>
+      <stop offset="1" stop-color="#312ac3"/>
+    </linearGradient>
+    <linearGradient id="top" x2=".9" y2=".7">
+      <stop stop-color="#d9deff"/>
+      <stop offset="1" stop-color="#999dff"/>
+    </linearGradient>
+    <linearGradient id="arc">
+      <stop stop-color="#999eff"/>
+      <stop offset=".68" stop-color="#534ff4"/>
+    </linearGradient>
+    <filter id="shadow" x="-40%" y="-60%" width="180%" height="220%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <g id="node">
+      <circle r="6" fill="#fff" stroke="#5d5af5" stroke-width="3"/>
+    </g>
+    <path id="cap" d="M-72 0 0-23 72 0 0 23Z" fill="url(#top)" stroke="#d8dcff" stroke-linejoin="round"/>
+  </defs>
+  <path fill="url(#grid)" mask="url(#plane)" d="M0 90h520v200H0z"/>
+  <path d="m103 241 234-74 94 28-234 74z" filter="url(#shadow)" fill="#4c46da" opacity=".26"/>
+  <g stroke="#8e97ed" stroke-linecap="round">
+    <path d="M152 148v72m85-139v107m85-143v98" stroke-dasharray="3 5"/>
+    <path d="M99 101h10m-5-5v10m326 36h10m-5-5v10M203 37h6m-3-3v6m211 169h6m-3-3v6" stroke-width="1.5"/>
+  </g>
+  <g transform="translate(336 97)">
+    <path fill="url(#front)" d="M-72 0 0 23v90l-72-23z"/>
+    <path fill="url(#side)" d="M0 23 72 0v90L0 113z"/>
+    <use href="#cap"/>
+  </g>
+  <g transform="translate(260 150)">
+    <path fill="url(#front)" d="M-72 0 0 23v61l-72-23z"/>
+    <path fill="url(#side)" d="M0 23 72 0v61L0 84z"/>
+    <use href="#cap"/>
+  </g>
+  <g transform="translate(184 203)">
+    <path fill="url(#front)" d="M-72 0 0 23v32l-72-23z"/>
+    <path fill="url(#side)" d="M0 23 72 0v32L0 55z"/>
+    <use href="#cap"/>
+  </g>
+  <g stroke="url(#arc)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M84 222Q254 12 424 40"/>
+    <path d="m413 28 12 12-15 8" stroke="#534ff4"/>
+  </g>
+  <use href="#node" x="152" y="147.52"/>
+  <use href="#node" x="237" y="81.2"/>
+  <use href="#node" x="322" y="44.62"/>
+</svg>

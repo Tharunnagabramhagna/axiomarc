@@ -1,0 +1,47 @@
+@import 'tailwindcss' source('../');
+
+:root {
+  --canvas: #f7f8fe;
+  --surface: #ffffff;
+  --text: #101636;
+  --text-secondary: #545e79;
+  --border: #dce0ee;
+  --brand: #6366f1;
+  --accent: #4b46df;
+  --success: #047857;
+  --warning: #92400e;
+  --error: #b42318;
+  --font-body:
+    'Manrope Variable', 'Noto Sans Devanagari Variable', system-ui,
+    'Nirmala UI', sans-serif;
+  --text-body: 1rem;
+  --space-unit: 0.25rem;
+  --radius-control: 0.85rem;
+  --radius-panel: 1.25rem;
+  --shadow-control: 0 2px 4px rgb(20 26 68 / 5%);
+  --focus-ring: 3px solid;
+  --duration-fast: 150ms;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #0b1020;
+  --surface: #151d30;
+  --text: #f5f7ff;
+  --text-secondary: #adb8d2;
+  --border: #313b56;
+  --accent: #818cf8;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --error: #fda4af;
+  --shadow-control: 0 2px 4px rgb(0 0 0 / 15%);
+}
+
+body {
+  font: var(--text-body) / 1.5 var(--font-body);
+}
+
+:focus-visible {
+  outline: var(--focus-ring) var(--accent);
+  outline-offset: var(--space-unit);
+}

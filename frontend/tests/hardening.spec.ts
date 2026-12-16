@@ -1,0 +1,123 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+import { capture, signIn } from './helpers'
+
+async function assertNoOverflow(page: Page, width: number) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth,
+  )
+  expect(overflow, `Horizontal overflow detected at ${width}px`).toBe(false)
+}
+
+async function assertAccessible(page: Page, context: string) {
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .analyze()
+  const serious = results.violations.filter(
+    (v) => v.impact === 'critical' || v.impact === 'serious',
+  )
+  expect(
+    serious,
+    `Accessibility violations on ${context}: ${JSON.stringify(serious, null, 2)}`,
+  ).toEqual([])
+}
+
+test('accessibility scans across routes in light and dark themes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await page.goto('/')
+  await assertAccessible(page, 'landing-light-en')
+  await capture(page, 'landing-desktop-light')
+
+  await page.getByLabel('Language').selectOption('hi')
+  await assertAccessible(page, 'landing-light-hi')
+  await capture(page, 'landing-desktop-hi')
+
+  await page.getByRole('button', { name: 'गहरी थीम' }).click()
+  await assertAccessible(page, 'landing-dark-hi')
+  await page.getByLabel('भाषा').selectOption('en')
+  await capture(page, 'landing-desktop-dark')
+
+  await page.goto('/sign-in')
+  await assertAccessible(page, 'sign-in-dark')
+  await page.getByRole('button', { name: 'Light theme' }).click()
+  await assertAccessible(page, 'sign-in-light')
+  await capture(page, 'sign-in-light')
+
+  await signIn(page, 'student', '/practice')
+  await page.getByRole('button', { name: 'Quadratic', exact: true }).click()
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.locator('.wrong')).toBeVisible()
+  await assertAccessible(page, 'student-tutor-light')
+  await page.getByRole('button', { name: 'Dark theme' }).click()
+  await assertAccessible(page, 'student-tutor-dark')
+  await capture(page, 'tutor-quadratic-dark')
+
+  await page.getByRole('link', { name: 'History' }).click()
+  await assertAccessible(page, 'student-history-dark')
+
+  await page.locator('.avatar').click()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+
+  await signIn(page, 'teacher', '/insights')
+  await expect(page.locator('table')).toBeVisible()
+  await assertAccessible(page, 'teacher-insights-dark')
+  await page.getByRole('button', { name: 'Light theme' }).click()
+  await assertAccessible(page, 'teacher-insights-light')
+})
+
+test('responsive widths, skip link keyboard focus, and API failure honesty', async ({
+  page,
+}) => {
+  const widths = [320, 390, 768, 1024, 1366, 1440]
+
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/')
+    await assertNoOverflow(page, width)
+    if (width === 390) await capture(page, 'landing-390-light')
+    if (width === 320) await capture(page, 'landing-320-light')
+  }
+
+  // Skip link should be visually clipped until focused, then jump to #main
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  const skip = page.locator('.skip')
+  const unFocusedBox = await skip.boundingBox()
+  expect(unFocusedBox?.width ?? 0).toBeLessThanOrEqual(2)
+  await page.keyboard.press('Tab')
+  await expect(skip).toBeFocused()
+  const focusedBox = await skip.boundingBox()
+  expect(focusedBox?.width ?? 0).toBeGreaterThan(40)
+  await capture(page, 'landing-390-skip-focus')
+
+  // Teacher & Student workspaces across mobile and desktop widths
+  await signIn(page, 'student', '/practice')
+  for (const width of [320, 390, 768, 1024, 1366]) {
+    await page.setViewportSize({ width, height: 844 })
+    await assertNoOverflow(page, width)
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await capture(page, 'tutor-390-light')
+
+  // Verify Hindi layout on mobile does not overflow
+  await page.locator('.language select').selectOption('hi')
+  await assertNoOverflow(page, 390)
+  await capture(page, 'tutor-390-hi')
+  await page.locator('.language select').selectOption('en')
+
+  // API failure must surface explicit error without silent fixture fallback
+  await page.getByRole('button', { name: 'Linear', exact: true }).click()
+  await page.route(
+    '**/__fixtures/check/*',
+    (route) => route.fulfill({ status: 500 }),
+    { times: 1 },
+  )
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('request failed')
+  await expect(page.locator('.wrong')).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'Answer locked', exact: true }),
+  ).toBeDisabled()
+})
