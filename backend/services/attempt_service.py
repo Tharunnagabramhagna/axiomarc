@@ -1,0 +1,348 @@
+"""Attempt lifecycle, extraction confirmation, step checking, and history service."""
+
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from fastapi import status
+
+from backend.core.errors import AppError
+from backend.schemas.attempts import (
+    AttemptCheckRequest,
+    AttemptCheckResponse,
+    AttemptConfirmRequest,
+    AttemptCreateRequest,
+    AttemptRevealResponse,
+    AttemptSubmitResponse,
+    AttemptSummary,
+    AttemptUpdateRequest,
+)
+from backend.schemas.history import HistoryMode, HistoryResponse
+from backend.services.attempt_repository import (
+    AttemptRecord,
+    AttemptRepository,
+    InsightsRepository,
+)
+from backend.services.hint_ladder import (
+    HINT_LADDER_LENGTH,
+    get_progressive_hint,
+    solve_confirmed_final_answer,
+)
+from backend.services.localization import (
+    translate_category,
+    translate_status,
+    translate_verification,
+)
+from backend.services.math_verifier import verify_steps
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _to_summary(record: AttemptRecord) -> AttemptSummary:
+    is_confirmed = record.confirmation_status == "confirmed"
+    problem_text = (
+        record.confirmed_problem_text if is_confirmed else record.extracted_problem_text
+    )
+    equations = record.confirmed_equations if is_confirmed else record.extracted_equations
+    lines = record.confirmed_lines if is_confirmed else record.extracted_lines
+    return AttemptSummary(
+        id=record.id,
+        ownerId=record.owner_id,
+        mode=record.mode,
+        classId=record.class_id,
+        assignmentId=record.assignment_id,
+        questionId=record.question_id,
+        problemText=problem_text,
+        equations=list(equations),
+        lines=list(lines),
+        extractedProblemText=record.extracted_problem_text,
+        extractedEquations=list(record.extracted_equations),
+        extractedLines=list(record.extracted_lines),
+        confirmationStatus=record.confirmation_status,
+        isConfirmed=is_confirmed,
+        language=record.language,
+        status=record.status,
+        attemptCount=record.attempt_count,
+        hintProgress=record.hint_progress,
+        answerLocked=record.answer_locked,
+        createdAt=record.created_at,
+        updatedAt=record.updated_at,
+        submittedAt=record.submitted_at,
+    )
+
+
+class AttemptService:
+    """Coordinates attempt state, confirmation, SymPy checking, and answer-reveal rules."""
+
+    def __init__(
+        self,
+        repository: AttemptRepository,
+        insights_repository: InsightsRepository | None = None,
+    ) -> None:
+        self._repo = repository
+        self._insights_repo = insights_repository
+
+    async def _get_owned_attempt(self, attempt_id: str, actor_id: str) -> AttemptRecord:
+        record = await self._repo.get_attempt(attempt_id)
+        if record is None:
+            raise AppError(
+                code="ATTEMPT_NOT_FOUND",
+                message="Attempt not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if record.owner_id != actor_id:
+            raise AppError(
+                code="FORBIDDEN",
+                message="You do not have permission to access this attempt.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        return record
+
+    async def create_attempt(
+        self, actor_id: str, payload: AttemptCreateRequest
+    ) -> AttemptSummary:
+        """Start a new class or private practice attempt awaiting confirmation."""
+        if payload.mode == "class" and not (payload.assignmentId and payload.assignmentId.strip()):
+            raise AppError(
+                code="ASSIGNMENT_REQUIRED",
+                message="Class attempts require an assignmentId.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        now = _utcnow()
+        cleaned_equations = [e.strip() for e in payload.equations if e.strip()]
+        cleaned_lines = [line.strip() for line in payload.lines if line.strip()]
+        record = AttemptRecord(
+            id=str(uuid4()),
+            owner_id=actor_id,
+            mode=payload.mode,
+            class_id=payload.classId,
+            assignment_id=payload.assignmentId,
+            question_id=payload.questionId,
+            extracted_problem_text=payload.problemText.strip(),
+            extracted_equations=cleaned_equations,
+            extracted_lines=cleaned_lines,
+            confirmation_status="awaiting_confirmation",
+            language=payload.language,
+            status="draft",
+            attempt_count=0,
+            hint_progress=0,
+            answer_locked=True,
+            created_at=now,
+            updated_at=now,
+        )
+        saved = await self._repo.create_attempt(record)
+        return _to_summary(saved)
+
+    async def get_attempt(self, attempt_id: str, actor_id: str) -> AttemptSummary:
+        """Resume an owned attempt."""
+        record = await self._get_owned_attempt(attempt_id, actor_id)
+        return _to_summary(record)
+
+    async def update_attempt(
+        self, attempt_id: str, actor_id: str, payload: AttemptUpdateRequest
+    ) -> AttemptSummary:
+        """Save draft working or switch language without losing progress."""
+        record = await self._get_owned_attempt(attempt_id, actor_id)
+        if record.status == "submitted":
+            raise AppError(
+                code="ATTEMPT_ALREADY_SUBMITTED",
+                message="Submitted attempts cannot be modified.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        if payload.language is not None:
+            record.language = payload.language
+
+        is_confirmed = record.confirmation_status == "confirmed"
+        if payload.problemText is not None:
+            cleaned_problem = payload.problemText.strip()
+            if is_confirmed:
+                record.confirmed_problem_text = cleaned_problem
+            else:
+                record.extracted_problem_text = cleaned_problem
+        if payload.equations is not None:
+            cleaned_eqs = [e.strip() for e in payload.equations if e.strip()]
+            if is_confirmed:
+                record.confirmed_equations = cleaned_eqs
+            else:
+                record.extracted_equations = cleaned_eqs
+        if payload.lines is not None:
+            cleaned_lines = [line.strip() for line in payload.lines if line.strip()]
+            if is_confirmed:
+                record.confirmed_lines = cleaned_lines
+            else:
+                record.extracted_lines = cleaned_lines
+
+        record.updated_at = _utcnow()
+        saved = await self._repo.save_attempt(record)
+        return _to_summary(saved)
+
+    async def confirm_attempt(
+        self, attempt_id: str, actor_id: str, payload: AttemptConfirmRequest
+    ) -> AttemptSummary:
+        """Save student-confirmed problem statement, equations, and working."""
+        record = await self._get_owned_attempt(attempt_id, actor_id)
+        if record.status == "submitted":
+            raise AppError(
+                code="ATTEMPT_ALREADY_SUBMITTED",
+                message="Submitted attempts cannot be modified.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        record.confirmed_problem_text = payload.problemText
+        record.confirmed_equations = list(payload.equations)
+        record.confirmed_lines = list(payload.lines)
+        record.confirmation_status = "confirmed"
+        if payload.language is not None:
+            record.language = payload.language
+        if record.status == "draft":
+            record.status = "in_progress"
+        record.updated_at = _utcnow()
+
+        saved = await self._repo.save_attempt(record)
+        return _to_summary(saved)
+
+    async def check_attempt(
+        self, attempt_id: str, actor_id: str, payload: AttemptCheckRequest
+    ) -> AttemptCheckResponse:
+        """Verify confirmed lines step by step without calling Gemini or leaking answers."""
+        record = await self._get_owned_attempt(attempt_id, actor_id)
+        if record.confirmation_status != "confirmed":
+            raise AppError(
+                code="CONFIRMATION_REQUIRED",
+                message="Confirm or correct the extracted problem and working before verification.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        is_duplicate = payload.lines == record.last_checked_lines
+        result = verify_steps(payload.lines, language=payload.language)
+
+        record.confirmed_lines = list(payload.lines)
+        record.language = payload.language
+        if not is_duplicate and result.status != "unverified":
+            record.attempt_count += 1
+            if result.status == "incorrect":
+                record.hint_progress = min(record.hint_progress + 1, HINT_LADDER_LENGTH)
+            record.last_checked_lines = list(payload.lines)
+
+        if record.status == "draft":
+            record.status = "in_progress"
+        record.updated_at = _utcnow()
+        await self._repo.save_attempt(record)
+
+        # Record class-wide misconceptions only for class attempts (never Private Practice).
+        if (
+            self._insights_repo is not None
+            and record.mode == "class"
+            and record.class_id
+        ):
+            if result.status == "incorrect" and result.category:
+                await self._insights_repo.record_misconception(
+                    class_id=record.class_id,
+                    assignment_id=record.assignment_id,
+                    student_id=actor_id,
+                    category=result.category,
+                )
+            elif result.status == "unverified":
+                await self._insights_repo.record_misconception(
+                    class_id=record.class_id,
+                    assignment_id=record.assignment_id,
+                    student_id=actor_id,
+                    category="UNSUPPORTED_STEP",
+                )
+
+        hint_level = max(record.hint_progress, 1) if result.status == "incorrect" else 0
+        hint = (
+            get_progressive_hint(
+                result.category,
+                hint_level,
+                payload.language,
+                hint_key=result.hint_key,
+            )
+            if result.status == "incorrect"
+            else None
+        )
+
+        return AttemptCheckResponse(
+            status=result.status,
+            firstWrongLine=result.first_wrong_line,
+            category=result.category,
+            categoryLabel=translate_category(result.category, payload.language),
+            hint=hint,
+            answerLocked=record.answer_locked,
+            explanation=result.explanation,
+            verification=result.verification,
+            statusLabel=translate_status(result.status, payload.language),
+            verificationLabel=translate_verification(result.verification, payload.language),
+            language=payload.language,
+            attemptCount=record.attempt_count,
+            hintProgress=record.hint_progress,
+            hintLevel=hint_level,
+            hintLadderCompleted=record.hint_progress >= HINT_LADDER_LENGTH,
+        )
+
+    async def reveal_attempt(self, attempt_id: str, actor_id: str) -> AttemptRevealResponse:
+        """Explicitly reveal the final answer only when server-side unlock rules pass."""
+        record = await self._get_owned_attempt(attempt_id, actor_id)
+        if record.confirmation_status != "confirmed":
+            raise AppError(
+                code="CONFIRMATION_REQUIRED",
+                message="Confirm the problem before requesting a reveal.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        eligible = (record.attempt_count >= 3) or (
+            record.hint_progress >= HINT_LADDER_LENGTH
+        )
+        if not eligible:
+            return AttemptRevealResponse(
+                attemptId=record.id,
+                answerLocked=True,
+                finalAnswer=None,
+                reason=(
+                    "Answer is locked until you complete 3 genuine attempts "
+                    "or finish the 3-step hint ladder."
+                ),
+            )
+
+        final_answer = solve_confirmed_final_answer(
+            record.confirmed_equations, record.confirmed_lines
+        )
+        record.answer_locked = False
+        record.updated_at = _utcnow()
+        await self._repo.save_attempt(record)
+
+        return AttemptRevealResponse(
+            attemptId=record.id,
+            answerLocked=False,
+            finalAnswer=final_answer,
+            reason=(
+                "Unlocked after 3 genuine attempts."
+                if record.attempt_count >= 3
+                else "Unlocked after completing the hint ladder."
+            ),
+        )
+
+    async def submit_attempt(self, attempt_id: str, actor_id: str) -> AttemptSubmitResponse:
+        """Finalize an owned attempt submission."""
+        record = await self._get_owned_attempt(attempt_id, actor_id)
+        now = _utcnow()
+        record.status = "submitted"
+        record.submitted_at = now
+        record.updated_at = now
+        await self._repo.save_attempt(record)
+        return AttemptSubmitResponse(
+            attemptId=record.id,
+            status="submitted",
+            submittedAt=now,
+        )
+
+    async def list_history(self, actor_id: str, mode: HistoryMode) -> HistoryResponse:
+        """Return owned attempt history separated by class or private mode."""
+        records = await self._repo.list_attempts_by_owner(actor_id, mode)
+        return HistoryResponse(
+            mode=mode,
+            items=[_to_summary(rec) for rec in records],
+        )
