@@ -42,13 +42,13 @@
   5. Inserts `Membership` (with `IntegrityError` catch fallback -> `409 ALREADY_ENROLLED`).
 - `PATCH /api/classes/{id}` (`200 OK`): Owner teacher updates `maxStudents` / `enrollmentOpen`; rejects reductions below current enrollment (`409 CAPACITY_BELOW_ENROLLMENT`).
 - `POST /api/classes/{id}/regenerate-code` (`200 OK`): Owner teacher with `{ confirm: true }` rotates `join_code` atomically; old code immediately rejects new joins (`404`), keeping existing members & assignments intact.
-- `GET /api/classes/{id}/students?page=1&pageSize=25` (`200 OK`): Owner-only paginated roster (`max 100/page`), exposing `{id, name, email, joinedAt}` (never hashes/tokens).
+- `GET /api/classes/{id}/students?page=1&pageSize=25&q=` (`200 OK`): Owner-only paginated, searchable roster (`max 100/page`, escaped `LIKE` filter across student name/email), exposing `{id, name, email, joinedAt}` (never hashes/tokens).
 
 ---
 
 ## 4. Rate Limiting & Resource Protection ([backend/core/rate_limit.py](../backend/core/rate_limit.py))
 
-- **Scope caveat**: Currently implemented as an **LRU-bounded process-local** sliding window (`_MAX_BUCKETS = 50,000` via `OrderedDict`). Multi-instance Cloud Run production requires shared edge/backing enforcement (Cloud Armor + Memorystore Redis).
+- **Scope caveat**: Currently implemented as an **active-bucket-preserving LRU process-local** sliding window (`_MAX_BUCKETS = 50,000`; low-hit noise probes are evicted before throttled/active buckets). Multi-instance Cloud Run production requires shared edge/backing enforcement (Cloud Armor + Memorystore Redis).
 - **NAT-fair & anti-stuffing keying** (avoids locking out an entire school sharing one public IP while blocking distributed/concurrent bursts):
   - Failed `/auth/login`: atomic `in_flight` slot reservation inside `SlidingWindowRateLimiter` blocks concurrent TOCTOU `scrypt` floods before `verify_password()` runs, across `(normalized_email, peer_ip)` (`10/min`), account-global `login_fail_acct:{email}` (`30/min`), and `login_fail_ip:{ip}` (`120/min`).
   - Registration `/auth/register`: `register_ip:{peer_ip}` (`60/min`).
@@ -72,7 +72,7 @@
 | Workload Tier | % Traffic | Est. Peak RPS | Resource Profile |
 |---|---:|---:|---|
 | Read classroom/assignments/history (`GET /classes`, `/history`) | 45% | 450 | Fast indexed Postgres reads + JSON serialization |
-| Typed SymPy step verification (`POST /attempts/{id}/check`) | 22% | 220 | CPU-bound (`~40–90ms` thread work) + atomic `StepCheck` write |
+| Typed SymPy step verification (`POST /attempts/{id}/check`) | 22% | 220 | CPU-bound (`~5.2ms` `Poly` degree `1/2` solve path locally; fallback `sp.solveset`) + atomic `StepCheck` write (~15.7 RPS measured single-process) |
 | Auth (`POST /auth/login`, `/register`, `GET /me`) | 15% | 150 | Indexed session lookup (cheap) + `scrypt` N=16384 (`~50–100ms` login/reg only) |
 | Class join / create / admin (`POST /classes/join`, etc.) | 8% | 80 | Row-locked `Class` tx (`<5ms` hold time) |
 | Gemini image extract (`POST /tutor/extract`) | 5% | 50 (~3,000 RPM) | External multimodal latency (`1–4s`), bounded semaphore + retry-free fail-open manual entry |

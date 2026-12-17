@@ -55,10 +55,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
-      - name: Verify Alembic upgrade head on PostgreSQL 16
-        run: alembic upgrade head
+      - name: Verify Alembic upgrade head and real concurrency on PostgreSQL 16
         env:
           DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/axiomarc_ci
+          TEST_POSTGRES_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/axiomarc_ci
+        run: |
+          alembic upgrade head
+          pytest backend/tests/test_postgres_integration.py -v
 
   frontend-quality-and-build:
     runs-on: ubuntu-latest
