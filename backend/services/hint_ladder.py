@@ -3,7 +3,14 @@
 import sympy as sp
 
 from backend.schemas.common import Language
-from backend.services.math_parser import ParsedEquation, UnsupportedMathError, parse_math_line
+from backend.services.math_parser import (
+    ParsedBranchSet,
+    ParsedEquation,
+    UnsupportedMathError,
+    detect_problem_domain,
+    extract_problem_equations,
+    parse_math_line,
+)
 
 HINT_LADDER_LENGTH = 3
 
@@ -81,6 +88,42 @@ _PROGRESSIVE_HINTS: dict[str, dict[Language, tuple[str, str, str]]] = {
             "(गुणनखंड 1)(गुणनखंड 2) = 0 की सभी शाखाएं बनाए रखें ताकि कोई हल न छूटे।",
         ),
     },
+    "DROPPED_ROOT": {
+        "en": (
+            "Did your transformation lose a valid branch or divide by an expression that can be zero?",
+            "Avoid cancelling a variable factor unless you also solve the case where that factor equals zero; remember ± when taking square roots.",
+            "Keep every branch (both + and − or every factor = 0) and solve each one.",
+        ),
+        "hi": (
+            "क्या इस रूपांतरण में कोई मान्य शाखा छूट गई या किसी शून्य हो सकने वाले पद से भाग दे दिया गया?",
+            "चर वाले गुणनखंड को काटने के बजाय उसे अलग से शून्य के बराबर रखें; वर्गमूल लेते समय ± का ध्यान रखें।",
+            "सभी शाखाएं (+ और − या प्रत्येक गुणनखंड = 0) बनाए रखें और उन्हें हल करें।",
+        ),
+    },
+    "EXTRA_ROOT": {
+        "en": (
+            "Check whether every value in this step actually satisfies the original equation.",
+            "Substitute each candidate value back into the original equation to make sure no extra root crept in.",
+            "Keep only the values that make the original left-hand side equal the right-hand side.",
+        ),
+        "hi": (
+            "जांचें कि क्या इस चरण का प्रत्येक मान मूल समीकरण को वास्तव में संतुष्ट करता है।",
+            "प्रत्येक संभावित मान को मूल समीकरण में रखकर जांचें कि कोई अतिरिक्त मूल तो नहीं जुड़ गया।",
+            "केवल वही मान रखें जो मूल समीकरण के दोनों पक्षों को बराबर बनाते हैं।",
+        ),
+    },
+    "INCOMPLETE_SOLUTION": {
+        "en": (
+            "You have valid working, but is there another root or final simplification still missing?",
+            "Check the degree of the original equation or whether ± / another factor gives an additional solution.",
+            "Write out the complete solution set (all distinct roots in simplest form) to finish.",
+        ),
+        "hi": (
+            "आपका अब तक का हल सही है, लेकिन क्या कोई और मूल या अंतिम सरलीकरण बाकी है?",
+            "मूल समीकरण की घात जांचें या देखें कि ± अथवा दूसरे गुणनखंड से कोई अतिरिक्त हल मिलता है या नहीं।",
+            "पूर्ण करने के लिए सभी भिन्न मूलों का पूरा हल समुच्चय सरलतम रूप में लिखें।",
+        ),
+    },
     "ARITHMETIC_ERROR": {
         "en": (
             "Double-check your calculation on both sides.",
@@ -118,16 +161,39 @@ def solve_confirmed_final_answer(
     lines: list[str],
 ) -> str | None:
     """Compute final answer from confirmed equation ONLY after unlock eligibility passes."""
-    candidates = list(equations) + list(lines)
-    for raw in candidates:
+    domain_name = detect_problem_domain(" ".join(equations))
+    sympy_domain = sp.S.Complexes if domain_name == "complex" else sp.S.Reals
+
+    candidates: list[ParsedEquation] = []
+    try:
+        for parsed_prob in extract_problem_equations(" ".join(equations), equations):
+            if isinstance(parsed_prob, ParsedEquation):
+                candidates.append(parsed_prob)
+            elif isinstance(parsed_prob, ParsedBranchSet) and parsed_prob.equations:
+                candidates.append(parsed_prob.equations[0])
+    except UnsupportedMathError:
+        pass
+
+    for raw in list(equations) + list(lines):
         try:
             parsed = parse_math_line(raw)
         except UnsupportedMathError:
             continue
         if isinstance(parsed, ParsedEquation) and len(parsed.variables) == 1:
-            var = next(iter(parsed.variables))
-            sol = sp.solveset(sp.expand(parsed.lhs - parsed.rhs), var, sp.S.Reals)
-            if isinstance(sol, sp.FiniteSet) and len(sol) > 0:
-                formatted = ", ".join(str(val) for val in sorted(sol, key=lambda s: float(s)))
-                return f"{var} = {formatted}"
+            candidates.append(parsed)
+
+    for parsed in candidates:
+        if len(parsed.variables) != 1:
+            continue
+        var = next(iter(parsed.variables))
+        sol = sp.solveset(sp.expand(parsed.lhs - parsed.rhs), var, sympy_domain)
+        if sol == sp.EmptySet:
+            return "No real solutions" if sympy_domain == sp.S.Reals else "No solutions"
+        if isinstance(sol, sp.FiniteSet) and len(sol) > 0:
+            try:
+                ordered = sorted(sol, key=lambda s: float(sp.N(sp.re(s))))
+            except Exception:
+                ordered = sorted(sol, key=str)
+            formatted = ", ".join(str(val) for val in ordered)
+            return f"{var} = {formatted}"
     return None

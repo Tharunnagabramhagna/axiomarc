@@ -38,12 +38,46 @@ class UncertainSpan(BaseModel):
         return value
 
 
+class ExtractedLine(BaseModel):
+    """Structured per-line OCR transcription with source ID and uncertainty flags."""
+
+    id: str = Field(..., min_length=1, max_length=64)
+    lineNumber: int = Field(..., ge=1)
+    text: str = Field(..., min_length=1, max_length=400)
+    uncertain: bool = False
+    uncertainSymbols: list[str] = Field(default_factory=list, max_length=20)
+    reason: str | None = Field(default=None, max_length=200)
+
+    @field_validator("id", "text", mode="before")
+    @classmethod
+    def _strip_required(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("uncertainSymbols", mode="before")
+    @classmethod
+    def _clean_symbols(cls, value: object) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [item.strip()[:40] for item in value if isinstance(item, str) and item.strip()][:20]
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _clean_reason(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()[:200]
+            return cleaned or None
+        return value
+
+
 class GeminiExtractionPayload(BaseModel):
     """Strict schema for validating raw Gemini JSON output before use."""
 
     problemText: str = Field(default="", max_length=4000)
     equations: list[str] = Field(default_factory=list, max_length=100)
     lines: list[str] = Field(default_factory=list, max_length=100)
+    lineItems: list[ExtractedLine] = Field(default_factory=list, max_length=100)
     uncertainSpans: list[UncertainSpan] = Field(default_factory=list, max_length=50)
     readable: bool = True
     confidence: ExtractionConfidence = "high"
@@ -60,7 +94,45 @@ class GeminiExtractionPayload(BaseModel):
     def _clean_string_list(cls, value: object) -> list[str]:
         if not isinstance(value, list):
             raise ValueError("Expected a list of strings.")
-        return [item.strip() for item in value if isinstance(item, str) and item.strip()][:100]
+        result: list[str] = []
+        for item in value:
+            if not isinstance(item, str):
+                continue
+            for part in item.splitlines():
+                cleaned = part.strip()
+                if cleaned:
+                    result.append(cleaned)
+        return result[:100]
+
+    @field_validator("lineItems", mode="before")
+    @classmethod
+    def _clean_line_items(cls, value: object) -> object:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            return value
+        cleaned = []
+        for idx, item in enumerate(value, start=1):
+            if not isinstance(item, dict):
+                continue
+            text = str(item.get("text", "")).strip()
+            if not text:
+                continue
+            item_id = str(item.get("id", "")).strip() or f"line-{idx}"
+            line_num = item.get("lineNumber", idx)
+            if not isinstance(line_num, int) or line_num < 1:
+                line_num = idx
+            cleaned.append(
+                {
+                    "id": item_id[:64],
+                    "lineNumber": line_num,
+                    "text": text[:400],
+                    "uncertain": bool(item.get("uncertain", False)),
+                    "uncertainSymbols": item.get("uncertainSymbols") or [],
+                    "reason": item.get("reason"),
+                }
+            )
+        return cleaned[:100]
 
     @field_validator("uncertainSpans", mode="before")
     @classmethod
@@ -83,6 +155,7 @@ class TutorExtractResponse(BaseModel):
     problemText: str = ""
     equations: list[str] = Field(default_factory=list)
     lines: list[str] = Field(default_factory=list)
+    lineItems: list[ExtractedLine] = Field(default_factory=list)
     uncertainSpans: list[UncertainSpan] = Field(default_factory=list)
     readable: bool = True
     confidence: ExtractionConfidence = "high"

@@ -169,10 +169,12 @@ export function Failure({
 export function Dialog({
   title,
   close,
+  className,
   children,
 }: {
   title: string
   close: () => void
+  className?: string
   children: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -186,6 +188,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
+      className={className}
       aria-labelledby={id}
       onCancel={(e) => {
         e.preventDefault()

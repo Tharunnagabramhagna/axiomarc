@@ -136,7 +136,11 @@ export function createStudy(question: (key: string) => string | undefined) {
     if (!same(row.lines, lines)) return send(409)
     if (!sample) return send(200, { status: 'unsupported', answerLocked: true })
     if (!sample.wrong)
-      return send(200, { status: 'correct', answerLocked: true })
+      return send(200, {
+        status: 'correct',
+        outcome: 'valid_so_far',
+        answerLocked: true,
+      })
     const count = (hints.get(row.id) ?? 0) + 1
     hints.set(row.id, count)
     if (count >= 2) unlocked.add(row.id)

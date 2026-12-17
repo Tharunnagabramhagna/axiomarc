@@ -10,7 +10,14 @@ from backend.schemas.common import Language
 AttemptMode = Literal["class", "private"]
 AttemptStatus = Literal["draft", "in_progress", "submitted"]
 ConfirmationStatus = Literal["awaiting_confirmation", "confirmed"]
-CheckStatus = Literal["correct", "incorrect", "unverified"]
+CheckStatus = Literal["correct", "incorrect", "incomplete", "unverified"]
+CheckOutcome = Literal[
+    "valid_so_far",
+    "first_incorrect_line",
+    "incomplete_solution",
+    "complete_and_correct",
+    "unverified",
+]
 VerificationMethod = Literal["symbolic", "unverified"]
 
 
@@ -94,6 +101,7 @@ class AttemptCheckRequest(BaseModel):
 
     lines: list[str] = Field(..., min_length=1, max_length=50)
     language: Language = "en"
+    isFinal: bool = False
 
     @field_validator("lines")
     @classmethod
@@ -108,12 +116,16 @@ class AttemptCheckResponse(BaseModel):
     """Step verification result preserving the agreed PS-4 contract."""
 
     status: CheckStatus
+    outcome: CheckOutcome = "valid_so_far"
+    outcomeLabel: str | None = None
     firstWrongLine: int | None = Field(default=None, ge=1)
     category: str | None = None
     categoryLabel: str | None = None
     hint: str | None = None
     answerLocked: bool = True
     explanation: str | None = None
+    nextAction: str | None = None
+    domain: str = "real"
     verification: VerificationMethod = "symbolic"
     statusLabel: str | None = None
     verificationLabel: str | None = None

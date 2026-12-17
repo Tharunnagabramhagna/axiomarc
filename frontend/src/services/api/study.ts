@@ -5,10 +5,21 @@ import type { Language } from './session'
 import { attempt, work, type Attempt, type Work } from './work'
 export { attempt, type Work, type Attempt } from './work'
 
+const extractedLineItem = z.object({
+  id: z.string(),
+  lineNumber: z.number().int().positive(),
+  text: z.string(),
+  uncertain: z.boolean().default(false),
+  uncertainSymbols: z.array(z.string()).default([]),
+  reason: z.string().nullable().optional(),
+})
+export type ExtractedLineItem = z.infer<typeof extractedLineItem>
+
 const transcription = z.object({
   problem: z.string().min(1),
   lines: z.array(z.string()),
   uncertain: z.array(z.string().min(1)),
+  lineItems: z.array(extractedLineItem).optional(),
 })
 export type Transcription = z.infer<typeof transcription>
 
@@ -34,6 +45,7 @@ const liveExtract = z.object({
   problemText: z.string(),
   equations: z.array(z.string()),
   lines: z.array(z.string()),
+  lineItems: z.array(extractedLineItem).optional(),
   uncertainSpans: z.array(
     z.object({
       line: z.number().int().positive(),
@@ -116,6 +128,15 @@ function extractEquations(problemText: string): string[] {
   return [trimmed]
 }
 
+const checkOutcome = z.enum([
+  'valid_so_far',
+  'first_incorrect_line',
+  'incomplete_solution',
+  'complete_and_correct',
+  'unverified',
+])
+export type CheckOutcome = z.infer<typeof checkOutcome>
+
 const incorrect = z.object({
   status: z.literal('incorrect'),
   firstWrongLine: z.number().int().positive(),
@@ -124,34 +145,88 @@ const incorrect = z.object({
   answerLocked: z.boolean(),
   explanation: z.string().optional(),
   verification: z.string().optional(),
+  outcome: checkOutcome.optional(),
+  outcomeLabel: z.string().optional(),
+  domain: z.string().optional(),
 })
 const liveCheck = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('incorrect'),
+    outcome: checkOutcome.optional(),
+    outcomeLabel: z.string().nullable().optional(),
     firstWrongLine: z.number().int().positive(),
     category: z.string().min(1).nullable().optional(),
     categoryLabel: z.string().nullable().optional(),
     hint: z.string().min(1).nullable().optional(),
     answerLocked: z.boolean(),
     explanation: z.string().nullable().optional(),
+    nextAction: z.string().nullable().optional(),
+    domain: z.string().optional(),
     verification: z.string().nullable().optional(),
     attemptCount: z.number().int().nonnegative().optional(),
     hintProgress: z.number().int().nonnegative().optional(),
     hintLadderCompleted: z.boolean().optional(),
   }),
   z.object({
+    status: z.literal('incomplete'),
+    outcome: checkOutcome.optional(),
+    outcomeLabel: z.string().nullable().optional(),
+    category: z.string().nullable().optional(),
+    categoryLabel: z.string().nullable().optional(),
+    hint: z.string().nullable().optional(),
+    answerLocked: z.boolean(),
+    explanation: z.string().nullable().optional(),
+    nextAction: z.string().nullable().optional(),
+    domain: z.string().optional(),
+    attemptCount: z.number().int().nonnegative().optional(),
+    hintProgress: z.number().int().nonnegative().optional(),
+    hintLadderCompleted: z.boolean().optional(),
+  }),
+  z.object({
     status: z.literal('correct'),
+    outcome: checkOutcome.optional(),
+    outcomeLabel: z.string().nullable().optional(),
+    explanation: z.string().nullable().optional(),
+    domain: z.string().optional(),
     answerLocked: z.boolean(),
   }),
   z.object({
     status: z.literal('unverified'),
+    outcome: checkOutcome.optional(),
+    outcomeLabel: z.string().nullable().optional(),
+    explanation: z.string().nullable().optional(),
+    nextAction: z.string().nullable().optional(),
+    domain: z.string().optional(),
     answerLocked: z.boolean(),
   }),
 ])
 const feedback = z.discriminatedUnion('status', [
   incorrect,
-  z.object({ status: z.literal('correct'), answerLocked: z.boolean() }),
-  z.object({ status: z.literal('unsupported'), answerLocked: z.literal(true) }),
+  z.object({
+    status: z.literal('incomplete'),
+    outcome: checkOutcome.optional(),
+    outcomeLabel: z.string().optional(),
+    hint: z.string().optional(),
+    explanation: z.string().optional(),
+    nextAction: z.string().optional(),
+    domain: z.string().optional(),
+    answerLocked: z.boolean(),
+  }),
+  z.object({
+    status: z.literal('correct'),
+    outcome: checkOutcome.optional(),
+    outcomeLabel: z.string().optional(),
+    explanation: z.string().optional(),
+    domain: z.string().optional(),
+    answerLocked: z.boolean(),
+  }),
+  z.object({
+    status: z.literal('unsupported'),
+    answerLocked: z.literal(true),
+    explanation: z.string().optional(),
+    nextAction: z.string().optional(),
+    domain: z.string().optional(),
+  }),
 ])
 export type Feedback = z.infer<typeof feedback>
 export async function scenario<T>(
@@ -308,10 +383,26 @@ export const study = {
     if (!problem) {
       throw new ApiError('unreadable', 422)
     }
+    const lineItems: ExtractedLineItem[] =
+      raw.lineItems && raw.lineItems.length > 0
+        ? raw.lineItems
+        : raw.lines.map((text, idx) => {
+            const lineNum = idx + 1
+            const spans = raw.uncertainSpans.filter((s) => s.line === lineNum)
+            return {
+              id: `line-${lineNum}`,
+              lineNumber: lineNum,
+              text,
+              uncertain: spans.length > 0,
+              uncertainSymbols: spans.map((s) => s.text),
+              reason: spans.find((s) => s.reason)?.reason ?? null,
+            }
+          })
     return {
       problem,
       lines: raw.lines,
       uncertain: raw.uncertainSpans.map((s) => s.text),
+      lineItems,
     }
   },
   async check(
@@ -319,13 +410,14 @@ export const study = {
     lines: string[],
     language: Language,
     signal: AbortSignal,
+    isFinal = false,
   ): Promise<Feedback> {
     let result: Feedback
     if (fixtureMode) {
       result = await scenario(
         'check/' + encodeURIComponent(id),
         feedback,
-        { lines, language },
+        isFinal ? { lines, language, isFinal } : { lines, language },
         signal,
       )
     } else {
@@ -333,13 +425,41 @@ export const study = {
         '/api/attempts/' + encodeURIComponent(id) + '/check',
         'POST',
         liveCheck,
-        { lines, language },
+        { lines, language, isFinal },
         signal,
       )
       if (raw.status === 'unverified') {
-        result = { status: 'unsupported', answerLocked: true }
+        result = {
+          status: 'unsupported',
+          answerLocked: true,
+          ...(raw.explanation ? { explanation: raw.explanation } : {}),
+          ...(raw.nextAction ? { nextAction: raw.nextAction } : {}),
+          ...(raw.domain ? { domain: raw.domain } : {}),
+        }
       } else if (raw.status === 'correct') {
-        result = { status: 'correct', answerLocked: raw.answerLocked }
+        result = {
+          status: 'correct',
+          answerLocked: raw.answerLocked,
+          ...(raw.outcome ? { outcome: raw.outcome } : {}),
+          ...(raw.outcomeLabel ? { outcomeLabel: raw.outcomeLabel } : {}),
+          ...(raw.explanation ? { explanation: raw.explanation } : {}),
+          ...(raw.domain ? { domain: raw.domain } : {}),
+        }
+      } else if (raw.status === 'incomplete') {
+        const revealReady =
+          !raw.answerLocked ||
+          raw.hintLadderCompleted === true ||
+          (raw.attemptCount ?? 0) >= 3
+        result = {
+          status: 'incomplete',
+          answerLocked: !revealReady,
+          ...(raw.outcome ? { outcome: raw.outcome } : {}),
+          ...(raw.outcomeLabel ? { outcomeLabel: raw.outcomeLabel } : {}),
+          ...(raw.hint ? { hint: raw.hint } : {}),
+          ...(raw.explanation ? { explanation: raw.explanation } : {}),
+          ...(raw.nextAction ? { nextAction: raw.nextAction } : {}),
+          ...(raw.domain ? { domain: raw.domain } : {}),
+        }
       } else {
         const revealReady =
           !raw.answerLocked ||
@@ -351,8 +471,11 @@ export const study = {
           category: raw.categoryLabel ?? raw.category ?? 'ERROR',
           hint: raw.hint ?? '',
           answerLocked: !revealReady,
+          ...(raw.outcome ? { outcome: raw.outcome } : {}),
+          ...(raw.outcomeLabel ? { outcomeLabel: raw.outcomeLabel } : {}),
           ...(raw.explanation ? { explanation: raw.explanation } : {}),
           ...(raw.verification ? { verification: raw.verification } : {}),
+          ...(raw.domain ? { domain: raw.domain } : {}),
         }
         if (!result.hint) throw new ApiError('invalid')
       }

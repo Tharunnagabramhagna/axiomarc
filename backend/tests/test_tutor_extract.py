@@ -396,3 +396,52 @@ def test_extract_clamps_zero_indexed_and_blank_uncertain_spans(
     assert len(body["uncertainSpans"]) == 1
     assert body["uncertainSpans"][0]["line"] == 1
     assert body["uncertainSpans"][0]["text"] == "14"
+
+
+def test_extract_notebook_transcript_preserves_line_ids_and_splits_combined_newlines(
+    test_settings: Settings,
+) -> None:
+    payload = {
+        "problemText": "2x + 3 = 11",
+        "equations": ["2x + 3 = 11"],
+        "lines": [
+            "2x + 3 = 11\n2x = 11 - 3",
+            "2x = 8",
+            "x = 8/2",
+            "x = 4",
+            "∴ x = 4",
+            "x = 4",
+        ],
+        "uncertainSpans": [
+            {"line": 2, "text": "-", "reason": "unclear minus sign"},
+        ],
+        "readable": True,
+        "confidence": "medium",
+    }
+    client, _fake_models = _build_client_with_tutor_service(
+        test_settings,
+        lambda: SimpleNamespace(text=json.dumps(payload)),
+    )
+    image_bytes = _render_math_image(["2x + 3 = 11", "2x = 11 - 3", "2x = 8"])
+
+    response = client.post(
+        "/api/tutor/extract",
+        files={"file": ("notebook.png", image_bytes, "image/png")},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["extractionStatus"] == "extracted"
+    assert body["lines"] == [
+        "2x + 3 = 11",
+        "2x = 11 - 3",
+        "2x = 8",
+        "x = 8/2",
+        "x = 4",
+        "∴ x = 4",
+        "x = 4",
+    ]
+    assert len(body["lineItems"]) == 7
+    assert [item["id"] for item in body["lineItems"]] == [f"line-{i}" for i in range(1, 8)]
+    assert body["lineItems"][1]["uncertain"] is True
+    assert "-" in body["lineItems"][1]["uncertainSymbols"]
+    assert body["lineItems"][1]["reason"] == "unclear minus sign"

@@ -29,9 +29,11 @@ from backend.services.hint_ladder import (
 )
 from backend.services.localization import (
     translate_category,
+    translate_outcome,
     translate_status,
     translate_verification,
 )
+from backend.services.math_parser import normalize_math_line
 from backend.services.math_verifier import verify_steps
 
 
@@ -71,6 +73,17 @@ def _to_summary(record: AttemptRecord) -> AttemptSummary:
         updatedAt=record.updated_at,
         submittedAt=record.submitted_at,
     )
+
+
+def _effective_line_signature(lines: list[str]) -> list[str]:
+    """Collapse consecutive repeated conclusions so boxed repeats don't count as new attempts."""
+    signature: list[str] = []
+    for idx, raw in enumerate(lines, start=1):
+        norm = normalize_math_line(raw, line_number=idx).normalized_text
+        if signature and norm == signature[-1]:
+            continue
+        signature.append(norm)
+    return signature
 
 
 class AttemptService:
@@ -228,14 +241,24 @@ class AttemptService:
                 status_code=status.HTTP_409_CONFLICT,
             )
 
-        is_duplicate = payload.lines == record.last_checked_lines
-        result = verify_steps(payload.lines, language=payload.language)
+        effective_new = _effective_line_signature(payload.lines)
+        effective_prev = _effective_line_signature(record.last_checked_lines)
+        result = verify_steps(
+            payload.lines,
+            language=payload.language,
+            problem_text=record.confirmed_problem_text,
+            problem_equations=record.confirmed_equations,
+            is_final=payload.isFinal,
+        )
+        is_duplicate = (effective_new == effective_prev) and not (
+            payload.isFinal and result.status == "incomplete"
+        )
 
         record.confirmed_lines = list(payload.lines)
         record.language = payload.language
         if not is_duplicate and result.status != "unverified":
             record.attempt_count += 1
-            if result.status == "incorrect":
+            if result.status in ("incorrect", "incomplete"):
                 record.hint_progress = min(record.hint_progress + 1, HINT_LADDER_LENGTH)
             record.last_checked_lines = list(payload.lines)
 
@@ -265,7 +288,8 @@ class AttemptService:
                     category="UNSUPPORTED_STEP",
                 )
 
-        hint_level = max(record.hint_progress, 1) if result.status == "incorrect" else 0
+        needs_hint = result.status in ("incorrect", "incomplete")
+        hint_level = max(record.hint_progress, 1) if needs_hint else 0
         hint = (
             get_progressive_hint(
                 result.category,
@@ -273,18 +297,22 @@ class AttemptService:
                 payload.language,
                 hint_key=result.hint_key,
             )
-            if result.status == "incorrect"
+            if needs_hint
             else None
         )
 
         return AttemptCheckResponse(
             status=result.status,
+            outcome=result.outcome,
+            outcomeLabel=translate_outcome(result.outcome, payload.language),
             firstWrongLine=result.first_wrong_line,
             category=result.category,
             categoryLabel=translate_category(result.category, payload.language),
             hint=hint,
             answerLocked=record.answer_locked,
             explanation=result.explanation,
+            nextAction=result.next_action,
+            domain=result.domain,
             verification=result.verification,
             statusLabel=translate_status(result.status, payload.language),
             verificationLabel=translate_verification(result.verification, payload.language),

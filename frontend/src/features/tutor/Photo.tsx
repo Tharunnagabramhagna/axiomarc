@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Camera,
   ImageUp,
   LoaderCircle,
@@ -8,7 +9,11 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { study, type Transcription } from '../../services/api/study'
+import {
+  study,
+  type ExtractedLineItem,
+  type Transcription,
+} from '../../services/api/study'
 import { Dialog, Failure } from '../../components/shared/States'
 import { useLocale } from '../../i18n/locale'
 import { ApiError, fixtureMode } from '../../services/api/http'
@@ -19,6 +24,7 @@ type Props = {
   disabled?: boolean
   openSignal?: number
   onDraftSteps?: (() => void) | undefined
+  onTypeManually?: (() => void) | undefined
   apply: (problem: string, lines?: string[]) => void
 }
 
@@ -28,6 +34,7 @@ export function Photo({
   disabled,
   openSignal = 0,
   onDraftSteps,
+  onTypeManually,
   apply,
 }: Props) {
   const { t } = useLocale()
@@ -225,31 +232,43 @@ export function Photo({
       {!photo && warning}
 
       {photo && (
-        <Dialog title={t('Review photo', 'फ़ोटो जाँचें')} close={close}>
-          <div className="flow">
-            <img
-              className="preview"
-              alt={t('Selected photo', 'चुनी गई फ़ोटो')}
-              src={photo.url}
-            />
-            <div className="row wrap-actions">
-              {renderPickInputs(false)}
-              <button type="button" className="btn ghost" onClick={close}>
-                <Trash2 />
-                {t('Remove attachment', 'फ़ोटो हटाएँ')}
-              </button>
+        <Dialog
+          title={t('Review photo', 'फ़ोटो जाँचें')}
+          className="photo-review-dialog"
+          close={close}
+        >
+          <div className="photo-review-layout">
+            <div className="photo-review-media flow">
+              <img
+                className="preview"
+                alt={t('Selected photo', 'चुनी गई फ़ोटो')}
+                src={photo.url}
+              />
+              <div className="row wrap-actions">
+                {renderPickInputs(false)}
+                <button type="button" className="btn ghost" onClick={close}>
+                  <Trash2 />
+                  {t('Remove attachment', 'फ़ोटो हटाएँ')}
+                </button>
+              </div>
+              {warning}
             </div>
-            {warning}
-            <Review
-              key={photo.url}
-              file={photo.file}
-              assigned={assigned}
-              hasLines={hasLines}
-              apply={(problem, lines) => {
-                apply(problem, lines)
-                close()
-              }}
-            />
+            <div className="photo-review-editor flow">
+              <Review
+                key={photo.url}
+                file={photo.file}
+                assigned={assigned}
+                hasLines={hasLines}
+                onTypeManually={() => {
+                  close()
+                  onTypeManually?.()
+                }}
+                apply={(problem, lines) => {
+                  apply(problem, lines)
+                  close()
+                }}
+              />
+            </div>
           </div>
         </Dialog>
       )}
@@ -257,19 +276,36 @@ export function Photo({
   )
 }
 
+function toLineItems(data: Transcription): ExtractedLineItem[] {
+  if (data.lineItems && data.lineItems.length > 0) {
+    return data.lineItems
+  }
+  return data.lines.map((text, idx) => ({
+    id: `line-${idx + 1}`,
+    lineNumber: idx + 1,
+    text,
+    uncertain: false,
+    uncertainSymbols: [],
+    reason: null,
+  }))
+}
+
 function Review({
   file,
   assigned,
   hasLines,
+  onTypeManually,
   apply,
 }: {
   file: File
   assigned: boolean
   hasLines: boolean
+  onTypeManually: () => void
   apply: (problem: string, lines?: string[]) => void
 }) {
   const { t } = useLocale()
   const [data, setData] = useState<Transcription>()
+  const [items, setItems] = useState<ExtractedLineItem[]>([])
   const [include, setInclude] = useState(assigned || !hasLines)
   const [error, setError] = useState<unknown>()
   const [pending, setPending] = useState(false)
@@ -282,12 +318,43 @@ function Review({
     setPending(true)
     controller.current = new AbortController()
     try {
-      setData(await study.extract(file, controller.current.signal))
+      const result = await study.extract(file, controller.current.signal)
+      setData(result)
+      setItems(toLineItems(result))
     } catch (err) {
       setError(err instanceof Error ? err : new ApiError('failed'))
     } finally {
       setPending(false)
     }
+  }
+
+  function updateItem(idx: number, nextText: string) {
+    setItems((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, text: nextText } : item)),
+    )
+  }
+
+  function addItemAfter(idx: number) {
+    setItems((prev) => {
+      const next = prev.slice()
+      next.splice(idx + 1, 0, {
+        id: `manual-${Date.now()}-${idx + 2}`,
+        lineNumber: idx + 2,
+        text: '',
+        uncertain: false,
+        uncertainSymbols: [],
+        reason: null,
+      })
+      return next.map((item, n) => ({ ...item, lineNumber: n + 1 }))
+    })
+  }
+
+  function removeItem(idx: number) {
+    setItems((prev) =>
+      prev
+        .filter((_, i) => i !== idx)
+        .map((item, n) => ({ ...item, lineNumber: n + 1 })),
+    )
   }
 
   if (!data)
@@ -302,6 +369,28 @@ function Review({
           </p>
         )}
         <Failure error={error} />
+        {!!error && (
+          <div className="notice" role="status">
+            <div className="flow" style={{ gap: '8px' }}>
+              <span className="text-sm">
+                {t(
+                  'Unreadable or timed-out photos are never marked wrong. Retake or upload a clearer photo, or type your working manually.',
+                  'अस्पष्ट या समय-सीमा समाप्त फ़ोटो को गलत नहीं माना जाता। साफ़ फ़ोटो दोबारा लें या अपलोड करें, अथवा हल हाथ से लिखें।',
+                )}
+              </span>
+              <div className="row wrap-actions">
+                <button
+                  type="button"
+                  className="btn secondary composer-mini-btn"
+                  onClick={onTypeManually}
+                >
+                  <PenLine />
+                  {t('Type manually', 'हाथ से लिखें')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {pending ? (
           <p className="loading-inline row" role="status">
             <LoaderCircle className="spin" />
@@ -312,17 +401,22 @@ function Review({
         ) : (
           <button type="button" className="btn primary" onClick={extract}>
             <Sparkles />
-            {t('Extract text', 'पाठ पढ़ें')}
+            {error
+              ? t('Try extraction again', 'फिर से पाठ पढ़ें')
+              : t('Extract text', 'पाठ पढ़ें')}
           </button>
         )}
       </>
     )
 
+  const editedLines = items.map((item) => item.text.trim()).filter(Boolean)
+  const hasPerLineFlags = items.some((item) => item.uncertain)
+
   return (
     <>
       {!assigned && (
         <>
-          {data.uncertain.length > 0 && (
+          {!hasPerLineFlags && data.uncertain.length > 0 && (
             <p className="text-sm">
               {t('Check unclear symbols', 'अस्पष्ट चिह्न जाँचें')} ·{' '}
               {data.uncertain.map((s, i) => (
@@ -333,11 +427,13 @@ function Review({
           <label>
             {t('Extracted problem', 'फ़ोटो का प्रश्न')}
             <textarea
+              className="math"
+              rows={2}
               value={data.problem}
               onChange={(e) => setData({ ...data, problem: e.target.value })}
             />
           </label>
-          {data.lines.length > 0 && (
+          {items.length > 0 && (
             <label className="row">
               <input
                 type="checkbox"
@@ -350,28 +446,79 @@ function Review({
         </>
       )}
       {include && (
-        <label>
-          {t('Extracted steps', 'फ़ोटो के चरण')}
-          <textarea
-            value={data.lines.join('\n')}
-            onChange={(e) =>
-              setData({ ...data, lines: e.target.value.split('\n') })
-            }
-          />
-        </label>
+        <div className="flow" style={{ gap: '10px' }}>
+          <div className="row spread">
+            <span className="text-sm" style={{ fontWeight: 650 }}>
+              {t('Extracted steps', 'फ़ोटो के चरण')}
+            </span>
+            <button
+              type="button"
+              className="btn ghost composer-mini-btn"
+              onClick={() => addItemAfter(items.length - 1)}
+            >
+              <Plus />
+              {t('Add line', 'पंक्ति जोड़ें')}
+            </button>
+          </div>
+          <ol className="extracted-lines-list">
+            {items.map((item, idx) => (
+              <li
+                key={item.id}
+                className={
+                  'extracted-line-row' + (item.uncertain ? ' uncertain' : '')
+                }
+              >
+                <div className="row" style={{ gap: '8px' }}>
+                  <span className="number">{idx + 1}</span>
+                  <input
+                    className="math"
+                    aria-label={
+                      t('Extracted line ', 'निकाली गई पंक्ति ') + (idx + 1)
+                    }
+                    value={item.text}
+                    onChange={(e) => updateItem(idx, e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="icon"
+                    disabled={items.length <= 1}
+                    aria-label={
+                      t('Remove extracted line ', 'निकाली गई पंक्ति हटाएँ ') +
+                      (idx + 1)
+                    }
+                    onClick={() => removeItem(idx)}
+                  >
+                    <Trash2 />
+                  </button>
+                </div>
+                {item.uncertain && (
+                  <p className="extracted-line-flag" role="note">
+                    <AlertTriangle />
+                    <span>
+                      {t('Review line ', 'पंक्ति जाँचें ')}
+                      {idx + 1}
+                      {item.uncertainSymbols.length > 0 && (
+                        <>
+                          {' · '}
+                          {item.uncertainSymbols.map((sym, si) => (
+                            <mark key={si}>{sym}</mark>
+                          ))}
+                        </>
+                      )}
+                      {item.reason ? ` · ${item.reason}` : ''}
+                    </span>
+                  </p>
+                )}
+              </li>
+            ))}
+          </ol>
+        </div>
       )}
       <button
         type="button"
         className="btn primary"
-        disabled={
-          assigned ? !data.lines.some((l) => l.trim()) : !data.problem.trim()
-        }
-        onClick={() =>
-          apply(
-            data.problem,
-            include ? data.lines.filter((l) => l.trim()) : undefined,
-          )
-        }
+        disabled={assigned ? editedLines.length === 0 : !data.problem.trim()}
+        onClick={() => apply(data.problem, include ? editedLines : undefined)}
       >
         {t('Confirm text', 'पाठ की पुष्टि करें')}
       </button>

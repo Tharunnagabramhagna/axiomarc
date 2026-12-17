@@ -14,25 +14,34 @@ from pydantic import BaseModel, ValidationError
 
 from backend.core.config import Settings
 from backend.schemas.tutor import (
+    ExtractedLine,
     GeminiExtractionPayload,
     TutorExtractResponse,
+    UncertainSpan,
 )
 
 logger = logging.getLogger("axiomarc.tutor")
 
 _EXTRACTION_PROMPT = (
-    "You are an OCR and math transcription engine. Extract ONLY what is visibly written "
-    "in the image.\n"
+    "You are a strict math OCR transcription engine. Transcribe ONLY what is visibly written "
+    "in the image, preserving every handwritten line verbatim.\n"
     "Rules:\n"
-    "1. Extract the original problem statement into problemText.\n"
-    "2. Extract mathematical equations into equations.\n"
-    "3. Extract the student's numbered working steps in order into lines.\n"
-    "4. Flag any blurry, ambiguous, or uncertain symbols/spans in uncertainSpans "
-    "with 1-indexed line, text, and reason.\n"
-    "5. Set readable=false if the image is too blurry, dark, or cropped to transcribe reliably, "
-    "and set confidence to high, medium, or low.\n"
-    "6. STRICTLY DO NOT grade the work, DO NOT generate hints, DO NOT solve or reveal the "
-    "final answer, and DO NOT judge which step is wrong.\n"
+    "1. Extract the original problem statement or starting equation into problemText.\n"
+    "2. Extract the starting equation(s) of the problem into equations.\n"
+    "3. Transcribe EVERY handwritten line in exact top-to-bottom order as separate entries in "
+    "lineItems (with source id 'line-1', 'line-2', ... and exact original text) AND lines. "
+    "NEVER combine multiple lines or the whole page into one line. Keep boxed final answers or "
+    "conclusions (such as '∴ x = 4' and a boxed 'x = 4' below it) as separate lines in order.\n"
+    "4. Preserve mathematical notation faithfully: signs (+, -, ±), exponents (x^2 or x²), "
+    "fractions (8/2), radicals (√), parentheses, and prefixes like '∴'.\n"
+    "5. If ANY minus sign, exponent, fraction, radical, digit, or ± is blurry, smudged, or "
+    "uncertain, set uncertain=true on that lineItem, list the uncertain symbols in "
+    "uncertainSymbols, explain briefly in reason, and add a matching entry in uncertainSpans "
+    "(1-indexed line, text, reason).\n"
+    "6. Set readable=false if the image is too blurry, dark, cropped, or illegible to transcribe "
+    "reliably, and set confidence to high, medium, or low. Never invent missing lines.\n"
+    "7. STRICTLY DO NOT solve the problem, DO NOT rewrite or silently correct student mistakes, "
+    "DO NOT simplify expressions, DO NOT grade the work, and DO NOT generate hints.\n"
     "Return valid JSON matching the schema."
 )
 
@@ -45,13 +54,94 @@ class _WireUncertainSpan(BaseModel):
     reason: str | None = None
 
 
+class _WireExtractedLine(BaseModel):
+    id: str
+    lineNumber: int
+    text: str
+    uncertain: bool = False
+    uncertainSymbols: list[str] = []
+    reason: str | None = None
+
+
 class _WireExtractionSchema(BaseModel):
     problemText: str
     equations: list[str]
     lines: list[str]
+    lineItems: list[_WireExtractedLine]
     uncertainSpans: list[_WireUncertainSpan]
     readable: bool
     confidence: Literal["high", "medium", "low"]
+
+
+def _reconcile_lines_and_spans(
+    validated: GeminiExtractionPayload,
+) -> tuple[list[ExtractedLine], list[str], list[UncertainSpan]]:
+    """Synchronize per-line items, string lines, and uncertain spans with 1-indexed IDs."""
+    spans = list(validated.uncertainSpans)
+    raw_items = list(validated.lineItems)
+
+    # Build ordered line texts from lineItems if lines was omitted, else prefer lines.
+    if validated.lines:
+        ordered_texts = list(validated.lines)
+    elif raw_items:
+        ordered_texts = []
+        for item in raw_items:
+            for part in item.text.splitlines():
+                cleaned = part.strip()
+                if cleaned:
+                    ordered_texts.append(cleaned)
+    else:
+        ordered_texts = []
+
+    span_by_line: dict[int, list[UncertainSpan]] = {}
+    for span in spans:
+        span_by_line.setdefault(span.line, []).append(span)
+
+    items_by_num: dict[int, ExtractedLine] = {}
+    for idx, item in enumerate(raw_items, start=1):
+        items_by_num.setdefault(item.lineNumber or idx, item)
+
+    reconciled_items: list[ExtractedLine] = []
+    seen_ids: set[str] = set()
+    for idx, text in enumerate(ordered_texts, start=1):
+        existing = items_by_num.get(idx)
+        candidate_id = existing.id if existing and existing.id not in seen_ids else f"line-{idx}"
+        seen_ids.add(candidate_id)
+
+        matching_spans = span_by_line.get(idx, [])
+        symbols: list[str] = list(existing.uncertainSymbols) if existing else []
+        for sp in matching_spans:
+            if sp.text not in symbols:
+                symbols.append(sp.text)
+
+        reason = existing.reason if existing and existing.reason else None
+        if not reason:
+            for sp in matching_spans:
+                if sp.reason:
+                    reason = sp.reason
+                    break
+
+        is_uncertain = bool((existing and existing.uncertain) or matching_spans or symbols)
+        reconciled_items.append(
+            ExtractedLine(
+                id=candidate_id,
+                lineNumber=idx,
+                text=text,
+                uncertain=is_uncertain,
+                uncertainSymbols=symbols,
+                reason=reason,
+            )
+        )
+        if is_uncertain and not matching_spans:
+            spans.append(
+                UncertainSpan(
+                    line=idx,
+                    text=symbols[0] if symbols else text[:200],
+                    reason=reason,
+                )
+            )
+
+    return reconciled_items, ordered_texts, spans
 
 
 def _unavailable_response(reason: str) -> TutorExtractResponse:
@@ -63,6 +153,7 @@ def _unavailable_response(reason: str) -> TutorExtractResponse:
         problemText="",
         equations=[],
         lines=[],
+        lineItems=[],
         uncertainSpans=[],
         readable=False,
         confidence="low",
@@ -146,17 +237,23 @@ class TutorService:
             logger.warning("Malformed Gemini extraction payload: %s", type(exc).__name__)
             return _unavailable_response("malformed_response")
 
-        if not validated.readable:
+        line_items, lines, uncertain_spans = _reconcile_lines_and_spans(validated)
+        has_content = bool(
+            validated.problemText.strip() or validated.equations or lines
+        )
+
+        if not validated.readable or not has_content:
             return TutorExtractResponse(
                 extractionStatus="unreadable",
                 manualEntryAllowed=True,
                 requiresConfirmation=True,
                 problemText=validated.problemText,
                 equations=validated.equations,
-                lines=validated.lines,
-                uncertainSpans=validated.uncertainSpans,
+                lines=lines,
+                lineItems=line_items,
+                uncertainSpans=uncertain_spans,
                 readable=False,
-                confidence=validated.confidence,
+                confidence=validated.confidence if not validated.readable else "low",
                 fallbackReason="unreadable",
             )
 
@@ -166,8 +263,9 @@ class TutorService:
             requiresConfirmation=True,
             problemText=validated.problemText,
             equations=validated.equations,
-            lines=validated.lines,
-            uncertainSpans=validated.uncertainSpans,
+            lines=lines,
+            lineItems=line_items,
+            uncertainSpans=uncertain_spans,
             readable=True,
             confidence=validated.confidence,
             fallbackReason=None,

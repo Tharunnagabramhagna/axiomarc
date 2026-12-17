@@ -1,4 +1,23 @@
-import { test, expect } from '../../frontend/node_modules/@playwright/test'
+import { existsSync, readFileSync } from 'node:fs'
+import { test, expect, type Page } from '../../frontend/node_modules/@playwright/test'
+
+async function signUpStudent(page: Page, suffix: string) {
+  await page.goto('/student/sign-up')
+  await page.getByLabel('Full name').fill(`Student ${suffix}`)
+  await page.getByLabel('Email').fill(`student.${suffix}@school.edu`)
+  await page.getByLabel('Password', { exact: true }).fill('StudentPass123!')
+  await page.getByLabel('Confirm password').fill('StudentPass123!')
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByText('Choose your language')).toBeVisible()
+  await page.getByLabel('English', { exact: true }).check()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page).toHaveURL(/\/student$/)
+  await page
+    .getByRole('navigation', { name: 'Workspace' })
+    .getByRole('link', { name: 'Practice', exact: true })
+    .click()
+  await expect(page).toHaveURL(/\/practice$/)
+}
 
 test('full-stack live browser E2E: teacher, student, SymPy step verification, reveal, history, and insights', async ({
   page,
@@ -160,4 +179,320 @@ test('full-stack live browser E2E: teacher, student, SymPy step verification, re
     .click()
   await expect(page.locator('table')).toContainText('Suppressed')
   await expect(page.locator('table')).not.toContainText('Factoring')
+})
+
+test('photo OCR review with uncertain symbol, timeout fallback, notebook repeat, and language switch', async ({
+  page,
+}) => {
+  await signUpStudent(page, `ocr-${Date.now()}`)
+
+  const notebookPath =
+    'C:/Users/tarun/.gemini/antigravity/brain/64f9dbaf-2633-4d63-a087-2cfc72225c7c/.user_uploaded/media_1797495870935_6c2e9365.jpg'
+  const fallbackPath = 'frontend/public/icons/favicon-192x192.png'
+  const photoBuffer = readFileSync(
+    existsSync(notebookPath) ? notebookPath : fallbackPath,
+  )
+  const photoName = existsSync(notebookPath) ? 'notebook.jpg' : 'photo.png'
+  const photoMime = existsSync(notebookPath) ? 'image/jpeg' : 'image/png'
+
+  let extractCalls = 0
+  await page.route('**/api/tutor/extract', async (route) => {
+    extractCalls += 1
+    if (extractCalls === 1) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          extractionStatus: 'unavailable',
+          manualEntryAllowed: true,
+          requiresConfirmation: true,
+          problemText: '',
+          equations: [],
+          lines: [],
+          lineItems: [],
+          uncertainSpans: [],
+          readable: false,
+          confidence: 'low',
+          fallbackReason: 'timeout',
+        }),
+      })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        extractionStatus: 'extracted',
+        manualEntryAllowed: true,
+        requiresConfirmation: true,
+        problemText: '2x + 3 = 11',
+        equations: ['2x + 3 = 11'],
+        lines: [
+          '2x + 3 = 11',
+          '2x = 11 + 3',
+          '2x = 8',
+          'x = 8/2',
+          'x = 4',
+          '∴ x = 4',
+          'x = 4',
+        ],
+        lineItems: [
+          { id: 'line-1', lineNumber: 1, text: '2x + 3 = 11', uncertain: false, uncertainSymbols: [] },
+          {
+            id: 'line-2',
+            lineNumber: 2,
+            text: '2x = 11 + 3',
+            uncertain: true,
+            uncertainSymbols: ['+'],
+            reason: 'unclear minus or plus sign',
+          },
+          { id: 'line-3', lineNumber: 3, text: '2x = 8', uncertain: false, uncertainSymbols: [] },
+          { id: 'line-4', lineNumber: 4, text: 'x = 8/2', uncertain: false, uncertainSymbols: [] },
+          { id: 'line-5', lineNumber: 5, text: 'x = 4', uncertain: false, uncertainSymbols: [] },
+          { id: 'line-6', lineNumber: 6, text: '∴ x = 4', uncertain: false, uncertainSymbols: [] },
+          { id: 'line-7', lineNumber: 7, text: 'x = 4', uncertain: false, uncertainSymbols: [] },
+        ],
+        uncertainSpans: [
+          { line: 2, text: '+', reason: 'unclear minus or plus sign' },
+        ],
+        readable: true,
+        confidence: 'medium',
+      }),
+    })
+  })
+
+  // 1. Trigger OCR timeout and verify recovery via manual input button without error marking
+  await page.getByRole('button', { name: /Upload handwritten working/ }).click()
+  const menu = page.getByRole('menu', { name: 'Attachment options' })
+  await menu.locator('input[type="file"]').first().setInputFiles({
+    name: photoName,
+    mimeType: photoMime,
+    buffer: photoBuffer,
+  })
+  await page.getByRole('button', { name: 'Extract text' }).click()
+  await expect(page.getByRole('alert')).toContainText(/timed out/)
+  await expect(page.getByRole('button', { name: 'Type manually' })).toBeVisible()
+  await page.getByRole('button', { name: 'Type manually' }).click()
+  await expect(page.getByRole('dialog')).toBeHidden()
+
+  // 2. Upload photo -> side-by-side editable lines with uncertain line 2 flagged -> edit line 2 -> confirm
+  await page.getByRole('button', { name: 'Attach image or steps' }).click()
+  await page.getByRole('menu', { name: 'Attachment options' }).locator('input[type="file"]').first().setInputFiles({
+    name: photoName,
+    mimeType: photoMime,
+    buffer: photoBuffer,
+  })
+  await page.getByRole('button', { name: 'Extract text' }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Review photo' })
+  await expect(dialog.locator('img.preview')).toBeVisible()
+  await expect(dialog.locator('.extracted-line-row.uncertain')).toHaveCount(1)
+  await expect(dialog.locator('.extracted-line-row.uncertain')).toContainText('Review line 2')
+  await dialog.getByLabel('Extracted line 2', { exact: true }).fill('2x = 11 - 3')
+  await dialog.getByRole('button', { name: 'Confirm text' }).click()
+
+  await expect(page.locator('.question p')).toHaveText('2x + 3 = 11')
+  await expect(page.getByLabel('Line 6', { exact: true })).toHaveValue('∴ x = 4')
+  await expect(page.getByLabel('Line 7', { exact: true })).toHaveValue('x = 4')
+
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByText('Complete and correct')).toBeVisible()
+
+  // Switching language and rechecking must NOT resend photo to Gemini
+  await page.locator('.language select').selectOption('hi')
+  await page.getByRole('button', { name: 'चरण जाँचें', exact: true }).click()
+  await expect(page.getByText('पूर्ण और सही')).toBeVisible()
+  expect(extractCalls).toBe(2)
+})
+
+test('live SymPy verification: screenshot bug, quadratic factoring, formula, completing square, repeated root, no real roots, and unverified', async ({
+  page,
+}) => {
+  await signUpStudent(page, `quad-${Date.now()}`)
+
+  // 1. Screenshot regression: 2x + 3 = 11 with working [2x = 11+3, 2x = 14, x = 7] flags line 1
+  await page.getByLabel('Type or paste your problem').fill('2x + 3 = 11')
+  await page.getByRole('button', { name: 'Confirm problem' }).click()
+  await page.getByLabel('Line 1', { exact: true }).fill('2x = 11+3')
+  await page.getByLabel('Line 1', { exact: true }).press('Enter')
+  await page.getByLabel('Line 2', { exact: true }).fill('2x = 14')
+  await page.getByLabel('Line 2', { exact: true }).press('Enter')
+  await page.getByLabel('Line 3', { exact: true }).fill('x = 7')
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.locator('.wrong')).toContainText('Revisit line 1')
+  await expect(page.getByText('These steps check out.')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Answer locked', exact: true })).toBeDisabled()
+
+  // Fix to 2x + 3 = 11, 2x = 14 -> flags line 2 -> fix to 2x = 8 -> valid so far -> x = 4 -> complete
+  await page.getByLabel('Line 1', { exact: true }).fill('2x + 3 = 11')
+  await page.getByLabel('Line 3', { exact: true }).fill('x = 4')
+  await page.getByRole('button', { name: 'Remove line 3' }).click()
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.locator('.wrong')).toContainText('Revisit line 2')
+  await page.getByLabel('Line 2', { exact: true }).fill('2x = 8')
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByText('Valid so far')).toBeVisible()
+  await expect(page.getByText('Complete and correct')).toHaveCount(0)
+  await page.getByLabel('Line 2', { exact: true }).press('Enter')
+  await page.getByLabel('Line 3', { exact: true }).fill('x = 4')
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByText('Complete and correct')).toBeVisible()
+
+  // 2. Quadratic factoring: incomplete single root stays locked, wrong factor flagged, invalid {2, 4} rejected, complete x = 3 or x = 2 accepted
+  await page.goto('/practice')
+  await page.getByLabel('Type or paste your problem').fill('x² − 5x + 6 = 0')
+  await page.getByRole('button', { name: 'Confirm problem' }).click()
+  await page.getByLabel('Line 1', { exact: true }).fill('x² − 5x + 6 = 0')
+  await page.getByLabel('Line 1', { exact: true }).press('Enter')
+  await page.getByLabel('Line 2', { exact: true }).fill('(x − 2)(x − 3) = 0')
+  await page.getByLabel('Line 2', { exact: true }).press('Enter')
+  await page.getByLabel('Line 3', { exact: true }).fill('x = 2')
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByText('Valid so far')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Check final answer', exact: true }).click()
+  await expect(page.getByText('Incomplete solution')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Answer locked', exact: true })).toBeDisabled()
+
+  await page.getByLabel('Line 3', { exact: true }).fill('{2, 4}')
+  await page.getByRole('button', { name: 'Check final answer', exact: true }).click()
+  await expect(page.locator('.wrong')).toContainText('Revisit line 3')
+
+  await page.getByLabel('Line 2', { exact: true }).fill('(x + 2)(x − 3) = 0')
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.locator('.wrong')).toContainText('Revisit line 2')
+
+  await page.getByLabel('Line 2', { exact: true }).fill('(x − 2)(x − 3) = 0')
+  await page.getByLabel('Line 3', { exact: true }).fill('x = 3 or x = 2')
+  await page.getByRole('button', { name: 'Check final answer', exact: true }).click()
+  await expect(page.getByText('Complete and correct')).toBeVisible()
+
+  // 3. Quadratic formula with ±
+  await page.getByLabel('Line 2', { exact: true }).fill('x = (5 ± √(25 − 24)) / 2')
+  await page.getByLabel('Line 3', { exact: true }).fill('x = 3 or x = 2')
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByText('Complete and correct')).toBeVisible()
+
+  // 4. Completing the square
+  await page.goto('/practice')
+  await page.getByLabel('Type or paste your problem').fill('x² − 6x + 5 = 0')
+  await page.getByRole('button', { name: 'Confirm problem' }).click()
+  const ctsSteps = [
+    'x² − 6x + 5 = 0',
+    'x² − 6x = −5',
+    '(x − 3)² = 4',
+    'x − 3 = ±2',
+    'x = 5 or x = 1',
+  ]
+  for (let i = 0; i < ctsSteps.length; i++) {
+    await page.getByLabel(`Line ${i + 1}`, { exact: true }).fill(ctsSteps[i]!)
+    if (i < ctsSteps.length - 1) {
+      await page.getByLabel(`Line ${i + 1}`, { exact: true }).press('Enter')
+    }
+  }
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByText('Complete and correct')).toBeVisible()
+
+  // 5. Repeated root
+  await page.goto('/practice')
+  await page.getByLabel('Type or paste your problem').fill('x² − 4x + 4 = 0')
+  await page.getByRole('button', { name: 'Confirm problem' }).click()
+  await page.getByLabel('Line 1', { exact: true }).fill('(x − 2)² = 0')
+  await page.getByLabel('Line 1', { exact: true }).press('Enter')
+  await page.getByLabel('Line 2', { exact: true }).fill('x = 2')
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByText('Complete and correct')).toBeVisible()
+
+  // 6. No real roots
+  await page.goto('/practice')
+  await page.getByLabel('Type or paste your problem').fill('x² + 4 = 0')
+  await page.getByRole('button', { name: 'Confirm problem' }).click()
+  await page.getByLabel('Line 1', { exact: true }).fill('x² = −4')
+  await page.getByLabel('Line 1', { exact: true }).press('Enter')
+  await page.getByLabel('Line 2', { exact: true }).fill('no real roots')
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByText('Complete and correct')).toBeVisible()
+
+  // 7. Unsupported / assumption step
+  await page.goto('/practice')
+  await page.getByLabel('Type or paste your problem').fill('√(x + 1) = 3')
+  await page.getByRole('button', { name: 'Confirm problem' }).click()
+  await page.getByLabel('Line 1', { exact: true }).fill('x + 1 = 9')
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByText(/could not be verified/)).toBeVisible()
+})
+
+test('live browser regression: exact linear replacement and quadratic final/incomplete checks without answer leaks', async ({
+  page,
+}) => {
+  await signUpStudent(page, `verify-${Date.now()}`)
+
+  const checkBodies: string[] = []
+  page.on('response', async (resp) => {
+    if (/\/api\/attempts\/[^/]+\/check$/.test(resp.url())) {
+      try {
+        checkBodies.push(await resp.text())
+      } catch {
+        /* ignore */
+      }
+    }
+  })
+
+  // 1. Linear: 2x + 3 = 11 -> check [2x = 11 + 3, 2x = 14, x = 7] -> flags line 1, no green result, no leak
+  await page.getByLabel('Type or paste your problem').fill('2x + 3 = 11')
+  await page.getByRole('button', { name: 'Confirm problem' }).click()
+  await page.getByLabel('Line 1', { exact: true }).fill('2x = 11 + 3')
+  await page.getByLabel('Line 1', { exact: true }).press('Enter')
+  await page.getByLabel('Line 2', { exact: true }).fill('2x = 14')
+  await page.getByLabel('Line 2', { exact: true }).press('Enter')
+  await page.getByLabel('Line 3', { exact: true }).fill('x = 7')
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+
+  await expect(page.locator('.wrong')).toContainText('Revisit line 1')
+  await expect(page.getByText('These steps check out.')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Answer locked', exact: true })).toBeDisabled()
+  expect(checkBodies.at(-1) ?? '').not.toContain('x = 4')
+
+  // Replace work with 2x = 11 - 3 -> 2x = 8 (check intermediate: valid so far, NOT complete)
+  await page.getByLabel('Line 1', { exact: true }).fill('2x = 11 - 3')
+  await page.getByLabel('Line 2', { exact: true }).fill('2x = 8')
+  await page.getByRole('button', { name: 'Remove line 3' }).click()
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByText('Valid so far')).toBeVisible()
+  await expect(page.getByText('Complete and correct')).toHaveCount(0)
+
+  // Add x = 4 and check final answer: complete and correct
+  await page.getByLabel('Line 2', { exact: true }).press('Enter')
+  await page.getByLabel('Line 3', { exact: true }).fill('x = 4')
+  await page.getByRole('button', { name: 'Check final answer', exact: true }).click()
+  await expect(page.getByText('Complete and correct')).toBeVisible()
+
+  // 2. Quadratic: x² − 5x + 6 = 0
+  await page.goto('/practice')
+  await page.getByLabel('Type or paste your problem').fill('x² − 5x + 6 = 0')
+  await page.getByRole('button', { name: 'Confirm problem' }).click()
+
+  // (x + 2)(x − 3) = 0 is flagged and answer stays locked with no leak
+  await page.getByLabel('Line 1', { exact: true }).fill('(x + 2)(x − 3) = 0')
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.locator('.wrong')).toContainText('Revisit line 1')
+  await expect(page.getByRole('button', { name: 'Answer locked', exact: true })).toBeDisabled()
+  const wrongQuadBody = checkBodies.at(-1) ?? ''
+  expect(wrongQuadBody).not.toContain('x = 2')
+  expect(wrongQuadBody).not.toContain('x = 3')
+
+  // Correct to (x − 2)(x − 3) = 0 and check x = 2 alone as final -> incomplete, no leak of missing root 3
+  await page.getByLabel('Line 1', { exact: true }).fill('(x − 2)(x − 3) = 0')
+  await page.getByLabel('Line 1', { exact: true }).press('Enter')
+  await page.getByLabel('Line 2', { exact: true }).fill('x = 2')
+  await page.getByRole('button', { name: 'Check final answer', exact: true }).click()
+  await expect(page.getByText('Incomplete solution')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Answer locked', exact: true })).toBeDisabled()
+  const incompleteBody = checkBodies.at(-1) ?? ''
+  expect(incompleteBody).not.toContain('3')
+
+  // Check (x − 2)(x − 3) = 0 -> x = 2 or x = 3 as final -> complete and correct
+  await page.getByLabel('Line 2', { exact: true }).fill('x = 2 or x = 3')
+  await page.getByRole('button', { name: 'Check final answer', exact: true }).click()
+  await expect(page.getByText('Complete and correct')).toBeVisible()
 })

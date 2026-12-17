@@ -270,3 +270,147 @@ def test_regression_quota_timeout_malformed_and_unsupported_steps() -> None:
     assert check.status_code == 200
     assert check.json()["status"] == "unverified"
     assert check.json()["firstWrongLine"] is None
+
+
+def test_regression_notebook_transcript_boxed_repeat_and_screenshot_bug() -> None:
+    """Verify notebook boxed repeat doesn't inflate attempts, and screenshot bug flags line 1."""
+    notebook_payload = {
+        "problemText": "2x + 3 = 11",
+        "equations": ["2x + 3 = 11"],
+        "lines": [
+            "2x + 3 = 11",
+            "2x = 11 - 3",
+            "2x = 8",
+            "x = 8/2",
+            "x = 4",
+            "∴ x = 4",
+            "x = 4",
+        ],
+        "lineItems": [
+            {"id": "line-1", "lineNumber": 1, "text": "2x + 3 = 11", "uncertain": False, "uncertainSymbols": []},
+            {"id": "line-2", "lineNumber": 2, "text": "2x = 11 - 3", "uncertain": False, "uncertainSymbols": []},
+            {"id": "line-3", "lineNumber": 3, "text": "2x = 8", "uncertain": False, "uncertainSymbols": []},
+            {"id": "line-4", "lineNumber": 4, "text": "x = 8/2", "uncertain": False, "uncertainSymbols": []},
+            {"id": "line-5", "lineNumber": 5, "text": "x = 4", "uncertain": False, "uncertainSymbols": []},
+            {"id": "line-6", "lineNumber": 6, "text": "∴ x = 4", "uncertain": False, "uncertainSymbols": []},
+            {"id": "line-7", "lineNumber": 7, "text": "x = 4", "uncertain": False, "uncertainSymbols": []},
+        ],
+        "uncertainSpans": [],
+        "readable": True,
+        "confidence": "high",
+    }
+    client, _repo, models = _setup_e2e([SimpleNamespace(text=json.dumps(notebook_payload))])
+
+    ext = client.post(
+        "/api/tutor/extract",
+        files={"file": ("notebook.png", _make_png(["2x+3=11", "2x=11-3"]), "image/png")},
+    ).json()
+    assert len(ext["lineItems"]) == 7
+
+    created = client.post(
+        "/api/attempts",
+        headers={"X-User-Id": "student-1"},
+        json={
+            "mode": "private",
+            "problemText": ext["problemText"],
+            "equations": ext["equations"],
+            "lines": ext["lines"],
+            "fromExtraction": True,
+        },
+    ).json()
+    aid = created["id"]
+    client.post(
+        f"/api/attempts/{aid}/confirm",
+        headers={"X-User-Id": "student-1"},
+        json={
+            "problemText": ext["problemText"],
+            "equations": ext["equations"],
+            "lines": ext["lines"],
+        },
+    )
+
+    # First check up to x = 4 -> complete_and_correct, attemptCount = 1
+    first_check = client.post(
+        f"/api/attempts/{aid}/check",
+        headers={"X-User-Id": "student-1"},
+        json={"lines": ext["lines"][:5], "language": "en"},
+    )
+    assert first_check.status_code == 200
+    assert first_check.json()["status"] == "correct"
+    assert first_check.json()["outcome"] == "complete_and_correct"
+    assert first_check.json()["attemptCount"] == 1
+
+    # Adding `∴ x = 4` and boxed repeat `x = 4` does not error or count as another attempt
+    with_repeat = client.post(
+        f"/api/attempts/{aid}/check",
+        headers={"X-User-Id": "student-1"},
+        json={"lines": ext["lines"], "language": "en"},
+    )
+    assert with_repeat.status_code == 200
+    assert with_repeat.json()["status"] == "correct"
+    assert with_repeat.json()["outcome"] == "complete_and_correct"
+    assert with_repeat.json()["attemptCount"] == 1
+
+    # Screenshot regression: problem `2x + 3 = 11` with `2x = 11+3`, `2x = 14`, `x = 7`
+    # MUST flag line 1 instead of saying "These steps check out."
+    bad_created = client.post(
+        "/api/attempts",
+        headers={"X-User-Id": "student-1"},
+        json={"mode": "private", "problemText": "2x + 3 = 11", "equations": ["2x + 3 = 11"]},
+    ).json()
+    bid = bad_created["id"]
+    client.post(
+        f"/api/attempts/{bid}/confirm",
+        headers={"X-User-Id": "student-1"},
+        json={
+            "problemText": "2x + 3 = 11",
+            "equations": ["2x + 3 = 11"],
+            "lines": ["2x = 11+3", "2x = 14", "x = 7"],
+        },
+    )
+    bad_check = client.post(
+        f"/api/attempts/{bid}/check",
+        headers={"X-User-Id": "student-1"},
+        json={"lines": ["2x = 11+3", "2x = 14", "x = 7"], "language": "en"},
+    )
+    assert bad_check.status_code == 200
+    bb = bad_check.json()
+    assert bb["status"] == "incorrect"
+    assert bb["outcome"] == "first_incorrect_line"
+    assert bb["firstWrongLine"] == 1
+    assert bb["category"] == "SIGN_ERROR"
+    assert bb["answerLocked"] is True
+    assert "x = 4" not in bad_check.text
+
+    # Quadratic incomplete final check keeps answer locked and does not leak missing root
+    q_created = client.post(
+        "/api/attempts",
+        headers={"X-User-Id": "student-1"},
+        json={"mode": "private", "problemText": "x² − 5x + 6 = 0", "equations": ["x² − 5x + 6 = 0"]},
+    ).json()
+    qid = q_created["id"]
+    client.post(
+        f"/api/attempts/{qid}/confirm",
+        headers={"X-User-Id": "student-1"},
+        json={
+            "problemText": "x² − 5x + 6 = 0",
+            "equations": ["x² − 5x + 6 = 0"],
+            "lines": ["x² − 5x + 6 = 0", "(x − 2)(x − 3) = 0", "x = 2"],
+        },
+    )
+    q_inc = client.post(
+        f"/api/attempts/{qid}/check",
+        headers={"X-User-Id": "student-1"},
+        json={
+            "lines": ["x² − 5x + 6 = 0", "(x − 2)(x − 3) = 0", "x = 2"],
+            "language": "en",
+            "isFinal": True,
+        },
+    )
+    assert q_inc.status_code == 200
+    assert q_inc.json()["status"] == "incomplete"
+    assert q_inc.json()["outcome"] == "incomplete_solution"
+    assert q_inc.json()["answerLocked"] is True
+    assert "3" not in (q_inc.json().get("hint") or "")
+    assert "3" not in (q_inc.json().get("explanation") or "")
+    assert models.calls == 1

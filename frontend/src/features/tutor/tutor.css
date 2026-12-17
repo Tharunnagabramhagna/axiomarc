@@ -624,11 +624,64 @@ textarea.composer-textarea:focus {
   outline-offset: 2px;
 }
 .preview {
-  height: 156px;
+  width: 100%;
+  max-height: 360px;
+  min-height: 156px;
   object-fit: contain;
   background: var(--surface-subtle);
   border-radius: 12px;
   border: 1px solid var(--border);
+}
+dialog.photo-review-dialog {
+  width: min(920px, 95vw);
+}
+.photo-review-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.9fr) minmax(300px, 1.1fr);
+  gap: 18px;
+  align-items: start;
+}
+.photo-review-media,
+.photo-review-editor {
+  min-width: 0;
+}
+.extracted-lines-list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.extracted-line-row {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+.extracted-line-row.uncertain {
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning-soft) 55%, var(--surface));
+}
+.extracted-line-flag {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 38px;
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: var(--warning);
+}
+.extracted-line-flag svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 720px) {
+  .photo-review-layout {
+    grid-template-columns: 1fr;
+  }
 }
 .success,
 .success svg {

@@ -12,6 +12,7 @@ CATEGORY_LABELS: dict[str, dict[Language, str]] = {
     "FACTORING_ERROR": {"en": "Factoring Error", "hi": "गुणनखंड त्रुटि"},
     "EQUIVALENCE_ERROR": {"en": "Equivalence Error", "hi": "समतुल्यता त्रुटि"},
     "ARITHMETIC_ERROR": {"en": "Arithmetic Error", "hi": "अंकगणितीय त्रुटि"},
+    "INCOMPLETE_SOLUTION": {"en": "Incomplete Solution", "hi": "अधूरा हल"},
     "UNSUPPORTED_STEP": {"en": "Unsupported Step", "hi": "असमर्थित चरण"},
     "UNIT_CONVERSION": {"en": "Unit Conversion Error", "hi": "इकाई रूपांतरण त्रुटि"},
 }
@@ -19,6 +20,15 @@ CATEGORY_LABELS: dict[str, dict[Language, str]] = {
 STATUS_LABELS: dict[str, dict[Language, str]] = {
     "correct": {"en": "Correct", "hi": "सही"},
     "incorrect": {"en": "Incorrect", "hi": "गलत"},
+    "incomplete": {"en": "Incomplete", "hi": "अधूरा"},
+    "unverified": {"en": "Unverified", "hi": "असत्यापित"},
+}
+
+OUTCOME_LABELS: dict[str, dict[Language, str]] = {
+    "valid_so_far": {"en": "Valid so far", "hi": "अब तक सही"},
+    "first_incorrect_line": {"en": "First incorrect line", "hi": "पहली गलत पंक्ति"},
+    "incomplete_solution": {"en": "Incomplete solution", "hi": "अधूरा हल"},
+    "complete_and_correct": {"en": "Complete and correct", "hi": "पूर्ण और सही"},
     "unverified": {"en": "Unverified", "hi": "असत्यापित"},
 }
 
@@ -52,6 +62,18 @@ EXPLANATION_TEMPLATES: dict[str, dict[Language, str]] = {
         "en": "This transformation does not preserve all solutions of the previous step.",
         "hi": "यह रूपांतरण पिछले चरण के सभी हलों को सुरक्षित नहीं रखता।",
     },
+    "EXTRA_ROOT": {
+        "en": "This step introduces an extra value that does not satisfy the original equation.",
+        "hi": "यह चरण एक अतिरिक्त मान जोड़ता है जो मूल समीकरण को संतुष्ट नहीं करता।",
+    },
+    "DROPPED_ROOT": {
+        "en": "This transformation loses a valid solution from the previous equation.",
+        "hi": "यह रूपांतरण पिछले समीकरण का एक मान्य हल छोड़ देता है।",
+    },
+    "INCOMPLETE_SOLUTION": {
+        "en": "Your steps so far are valid, but the final answer is incomplete.",
+        "hi": "आपके अब तक के चरण सही हैं, लेकिन अंतिम उत्तर अधूरा है।",
+    },
     "ARITHMETIC_ERROR": {
         "en": "The arithmetic calculation in this step does not match the previous line.",
         "hi": "इस चरण की अंकगणितीय गणना पिछली पंक्ति से मेल नहीं खाती।",
@@ -83,6 +105,12 @@ def translate_status(status_val: str, language: Language) -> str:
     """Return localized display label for verification status."""
     entry = STATUS_LABELS.get(status_val)
     return entry[language] if entry else status_val
+
+
+def translate_outcome(outcome_val: str, language: Language) -> str:
+    """Return localized display label for verification outcome."""
+    entry = OUTCOME_LABELS.get(outcome_val)
+    return entry[language] if entry else outcome_val
 
 
 def translate_verification(verification_val: str, language: Language) -> str:

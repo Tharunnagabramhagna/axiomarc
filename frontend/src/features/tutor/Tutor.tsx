@@ -78,7 +78,14 @@ export default function Tutor({ account }: { account?: Account }) {
   )
 }
 
-type Action = 'save' | 'check' | 'reveal' | 'submit' | 'linear' | 'quadratic'
+type Action =
+  | 'save'
+  | 'check'
+  | 'check_final'
+  | 'reveal'
+  | 'submit'
+  | 'linear'
+  | 'quadratic'
 type CursorTarget =
   | { kind: 'line'; index: number; el: HTMLInputElement | null }
   | { kind: 'problem' | 'step'; el: HTMLTextAreaElement | null }
@@ -262,6 +269,17 @@ function Editor({
     })
   }
 
+  function focusManualEntry() {
+    setDraftStepsOpen(true)
+    requestAnimationFrame(() => {
+      if (editing) {
+        problemInputRef.current?.focus()
+      } else {
+        document.querySelector<HTMLInputElement>('.working input')?.focus()
+      }
+    })
+  }
+
   async function run(action: Action) {
     if (busy || submitted) return
     const snapshot = generation.current
@@ -288,9 +306,15 @@ function Editor({
         void cache.invalidateQueries({ queryKey: ['attempt'] })
       }
       if (generation.current !== snapshot) return
-      if (action === 'check') {
+      if (action === 'check' || action === 'check_final') {
         setAnswer('')
-        const verdict = await study.check(id, work.lines, lang, ctrl.signal)
+        const verdict = await study.check(
+          id,
+          work.lines,
+          lang,
+          ctrl.signal,
+          action === 'check_final',
+        )
         if (generation.current === snapshot) {
           setFeedback(verdict)
           requestAnimationFrame(scrollToLatest)
@@ -673,6 +697,7 @@ function Editor({
               )}
 
               {(feedback?.status === 'correct' ||
+                feedback?.status === 'incomplete' ||
                 feedback?.status === 'unsupported' ||
                 error ||
                 busy ||
@@ -686,22 +711,75 @@ function Editor({
                     <strong>{t('AxiomArc Tutor', 'AxiomArc शिक्षक')}</strong>
                   </div>
 
-                  {feedback?.status === 'correct' && (
-                    <div className="notice success" role="status">
-                      <CheckCheck />
-                      <span>{t('These steps check out.', 'ये चरण सही हैं।')}</span>
+                  {feedback?.status === 'correct' &&
+                    feedback.outcome === 'complete_and_correct' && (
+                      <div className="notice success" role="status">
+                        <CheckCheck />
+                        <div>
+                          <strong>
+                            {t('Complete and correct', 'पूर्ण और सही')}
+                          </strong>
+                          {' · '}
+                          <span>
+                            {t(
+                              'These steps check out. Complete solution verified.',
+                              'ये चरण सही हैं। पूरा हल सत्यापित हो गया।',
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                  {feedback?.status === 'correct' &&
+                    feedback.outcome !== 'complete_and_correct' && (
+                      <div className="notice success" role="status">
+                        <Check />
+                        <div>
+                          <strong>{t('Valid so far', 'अब तक सही')}</strong>
+                          {' · '}
+                          <span>
+                            {t('These steps check out.', 'ये चरण सही हैं।')}{' '}
+                            {t(
+                              'Continue solving to reach the final answer.',
+                              'अंतिम उत्तर तक पहुँचने के लिए आगे हल करें।',
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                  {feedback?.status === 'incomplete' && (
+                    <div className="notice warning" role="status">
+                      <Info />
+                      <div className="flow" style={{ gap: '6px' }}>
+                        <strong>{t('Incomplete solution', 'अधूरा हल')}</strong>
+                        {feedback.explanation && <p>{feedback.explanation}</p>}
+                        {feedback.hint && (
+                          <p className="text-sm">{feedback.hint}</p>
+                        )}
+                      </div>
                     </div>
                   )}
 
                   {feedback?.status === 'unsupported' && (
                     <div className="notice" role="status">
                       <Info />
-                      <span>
-                        {t(
-                          'These steps could not be verified. No verdict was recorded.',
-                          'इन चरणों की जाँच नहीं हो सकी। कोई निर्णय नहीं दिया गया।',
+                      <div className="flow" style={{ gap: '6px' }}>
+                        <span>
+                          {t(
+                            'These steps could not be verified. No verdict was recorded.',
+                            'इन चरणों की जाँच नहीं हो सकी। कोई निर्णय नहीं दिया गया।',
+                          )}
+                        </span>
+                        {feedback.explanation && (
+                          <p className="text-sm muted">
+                            {feedback.explanation}
+                          </p>
                         )}
-                      </span>
+                        {feedback.nextAction && (
+                          <p className="text-sm">{feedback.nextAction}</p>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -773,6 +851,7 @@ function Editor({
                         ? () => setDraftStepsOpen(true)
                         : undefined
                     }
+                    onTypeManually={focusManualEntry}
                     apply={(problem, lines) => {
                       const existing = work.lines.some((l) => l.trim())
                         ? work.lines
@@ -881,6 +960,7 @@ function Editor({
                     hasLines={work.lines.some((l) => l.trim())}
                     disabled={locked}
                     openSignal={attachSignal}
+                    onTypeManually={focusManualEntry}
                     apply={(problem, lines) => {
                       const existing = work.lines.some((l) => l.trim())
                         ? work.lines
@@ -892,6 +972,7 @@ function Editor({
                           ? [...existing, ...lines]
                           : work.lines,
                       })
+                      if (lines?.length) setDraftStepsOpen(true)
                       setEditing(false)
                     }}
                   />
@@ -968,17 +1049,30 @@ function Editor({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    className="btn primary"
-                    disabled={!!busy || !complete || editing}
-                    onClick={() => run('check')}
-                  >
-                    <CheckCheck />
-                    {feedback?.status === 'incorrect' && feedback.answerLocked
-                      ? t('Next hint', 'अगला संकेत')
-                      : t('Check steps', 'चरण जाँचें')}
-                  </button>
+                  <div className="row wrap-actions" style={{ gap: '8px' }}>
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      disabled={!!busy || !complete || editing}
+                      onClick={() => run('check_final')}
+                    >
+                      <Check />
+                      {t('Check final answer', 'अंतिम उत्तर जाँचें')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={!!busy || !complete || editing}
+                      onClick={() => run('check')}
+                    >
+                      <CheckCheck />
+                      {(feedback?.status === 'incorrect' ||
+                        feedback?.status === 'incomplete') &&
+                      feedback.answerLocked
+                        ? t('Next hint', 'अगला संकेत')
+                        : t('Check steps', 'चरण जाँचें')}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
