@@ -1,6 +1,9 @@
 """Attempt lifecycle, extraction confirmation, step checking, and history service."""
 
 from datetime import datetime, timezone
+import hashlib
+import json
+from typing import Any
 from uuid import uuid4
 
 from fastapi import status
@@ -35,6 +38,7 @@ from backend.services.localization import (
 )
 from backend.services.math_parser import normalize_math_line
 from backend.services.math_verifier import verify_steps
+from backend.services.tutor_service import TutorService
 
 
 def _utcnow() -> datetime:
@@ -93,9 +97,11 @@ class AttemptService:
         self,
         repository: AttemptRepository,
         insights_repository: InsightsRepository | None = None,
+        tutor_service: TutorService | None = None,
     ) -> None:
         self._repo = repository
         self._insights_repo = insights_repository
+        self._tutor_service = tutor_service
 
     async def _get_owned_attempt(self, attempt_id: str, actor_id: str) -> AttemptRecord:
         record = await self._repo.get_attempt(attempt_id)
@@ -232,7 +238,7 @@ class AttemptService:
     async def check_attempt(
         self, attempt_id: str, actor_id: str, payload: AttemptCheckRequest
     ) -> AttemptCheckResponse:
-        """Verify confirmed lines step by step without calling Gemini or leaking answers."""
+        """Verify confirmed lines step by step with request-level idempotency."""
         record = await self._get_owned_attempt(attempt_id, actor_id)
         if record.confirmation_status != "confirmed":
             raise AppError(
@@ -240,6 +246,29 @@ class AttemptService:
                 message="Confirm or correct the extracted problem and working before verification.",
                 status_code=status.HTTP_409_CONFLICT,
             )
+
+        payload_hash = hashlib.sha256(
+            json.dumps(
+                {
+                    "lines": payload.lines,
+                    "language": payload.language,
+                    "isFinal": payload.isFinal,
+                },
+                sort_keys=True,
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
+
+        if payload.request_id is not None:
+            stored = await self._repo.get_idempotent_check(record.id, payload.request_id)
+            if stored is not None:
+                if stored.payload_hash == payload_hash:
+                    return AttemptCheckResponse.model_validate(stored.response_data)
+                raise AppError(
+                    code="REQUEST_ID_CONFLICT",
+                    message="This request_id was already used with a different check payload.",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
 
         effective_new = _effective_line_signature(payload.lines)
         effective_prev = _effective_line_signature(record.last_checked_lines)
@@ -265,32 +294,10 @@ class AttemptService:
         if record.status == "draft":
             record.status = "in_progress"
         record.updated_at = _utcnow()
-        await self._repo.save_attempt(record)
-
-        # Record class-wide misconceptions only for class attempts (never Private Practice).
-        if (
-            self._insights_repo is not None
-            and record.mode == "class"
-            and record.class_id
-        ):
-            if result.status == "incorrect" and result.category:
-                await self._insights_repo.record_misconception(
-                    class_id=record.class_id,
-                    assignment_id=record.assignment_id,
-                    student_id=actor_id,
-                    category=result.category,
-                )
-            elif result.status == "unverified":
-                await self._insights_repo.record_misconception(
-                    class_id=record.class_id,
-                    assignment_id=record.assignment_id,
-                    student_id=actor_id,
-                    category="UNSUPPORTED_STEP",
-                )
 
         needs_hint = result.status in ("incorrect", "incomplete")
         hint_level = max(record.hint_progress, 1) if needs_hint else 0
-        hint = (
+        base_hint = (
             get_progressive_hint(
                 result.category,
                 hint_level,
@@ -300,8 +307,28 @@ class AttemptService:
             if needs_hint
             else None
         )
+        base_explanation = result.explanation
+        if needs_hint and self._tutor_service is not None:
+            forbidden_answer = solve_confirmed_final_answer(
+                list(record.confirmed_equations)
+                + ([record.confirmed_problem_text] if record.confirmed_problem_text else []),
+                record.confirmed_lines,
+            )
+            hint, explanation = await self._tutor_service.generate_grounded_feedback(
+                problem_text=record.confirmed_problem_text,
+                lines=payload.lines,
+                status_val=result.status,
+                first_wrong_line=result.first_wrong_line,
+                category=result.category,
+                language=payload.language,
+                base_hint=base_hint,
+                base_explanation=base_explanation,
+                forbidden_answer=forbidden_answer,
+            )
+        else:
+            hint, explanation = base_hint, base_explanation
 
-        return AttemptCheckResponse(
+        response_obj = AttemptCheckResponse(
             status=result.status,
             outcome=result.outcome,
             outcomeLabel=translate_outcome(result.outcome, payload.language),
@@ -310,7 +337,7 @@ class AttemptService:
             categoryLabel=translate_category(result.category, payload.language),
             hint=hint,
             answerLocked=record.answer_locked,
-            explanation=result.explanation,
+            explanation=explanation,
             nextAction=result.next_action,
             domain=result.domain,
             verification=result.verification,
@@ -322,6 +349,27 @@ class AttemptService:
             hintLevel=hint_level,
             hintLadderCompleted=record.hint_progress >= HINT_LADDER_LENGTH,
         )
+
+        misconception_category: str | None = None
+        if result.status == "incorrect" and result.category:
+            misconception_category = result.category
+        elif result.status == "unverified":
+            misconception_category = "UNSUPPORTED_STEP"
+
+        was_dup, stored_resp = await self._repo.commit_check_and_save_attempt(
+            record,
+            request_id=payload.request_id,
+            payload_hash=payload_hash,
+            response_data=response_obj.model_dump(mode="json"),
+            step_number=result.first_wrong_line or 1,
+            is_correct=(result.status == "correct"),
+            misconception_category=misconception_category,
+            hint=hint,
+        )
+        if was_dup and stored_resp is not None:
+            return AttemptCheckResponse.model_validate(stored_resp)
+
+        return response_obj
 
     async def reveal_attempt(self, attempt_id: str, actor_id: str) -> AttemptRevealResponse:
         """Explicitly reveal the final answer only when server-side unlock rules pass."""

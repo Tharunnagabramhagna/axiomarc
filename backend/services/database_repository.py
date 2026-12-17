@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from uuid import uuid4
 
 from fastapi import status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.core.errors import AppError
-from backend.services.attempt_repository import AttemptMode, AttemptRecord
+from backend.services.attempt_repository import (
+    AttemptMode,
+    AttemptRecord,
+    StoredIdempotentCheck,
+)
 from database.models import (
     Assignment,
     Attempt,
@@ -138,6 +144,67 @@ def _db_to_record(db: Session, row: Attempt) -> AttemptRecord:
         updated_at=row.updated_at,
         submitted_at=row.submitted_at,
     )
+
+
+def _apply_record_to_row(row: Attempt, record: AttemptRecord) -> None:
+    """Copy updated domain fields from AttemptRecord onto the ORM Attempt row."""
+    if row.mode == "private":
+        row.problem_text = (
+            record.confirmed_problem_text
+            or record.extracted_problem_text
+            or row.problem_text
+            or "Untitled problem"
+        )
+
+    if record.status == "submitted":
+        row.status = "submitted"
+        row.submitted_at = record.submitted_at or utc_now()
+    else:
+        row.status = "draft"
+        row.submitted_at = None
+
+    row.language = record.language
+    row.confirmation_status = record.confirmation_status
+    row.extracted_problem_text = record.extracted_problem_text
+    row.extracted_equations_json = _json_dumps(record.extracted_equations)
+    row.extracted_lines_json = _json_dumps(record.extracted_lines)
+    row.confirmed_problem_text = record.confirmed_problem_text
+    row.confirmed_equations_json = _json_dumps(record.confirmed_equations)
+    row.confirmed_lines_json = _json_dumps(record.confirmed_lines)
+    row.confirmed_working = "\n".join(record.confirmed_lines)
+    row.last_checked_lines_json = _json_dumps(record.last_checked_lines)
+    row.attempt_count = record.attempt_count
+    row.hint_progress = record.hint_progress
+    row.answer_locked = record.answer_locked
+    if record.bump_version:
+        row.version += 1
+    row.updated_at = utc_now()
+
+
+def _db_request_id(request_id: str) -> str:
+    """Fit request_id within StepCheck.request_id VARCHAR(36) deterministically."""
+    cleaned = request_id.strip()
+    if len(cleaned) <= 36:
+        return cleaned
+    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:36]
+
+
+def _parse_stored_step_check(row: StepCheck, original_request_id: str) -> StoredIdempotentCheck | None:
+    try:
+        parsed = json.loads(row.submitted_step)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    payload_hash = parsed.get("payloadHash")
+    response_data = parsed.get("response")
+    if isinstance(payload_hash, str) and isinstance(response_data, dict):
+        return StoredIdempotentCheck(
+            request_id=original_request_id,
+            payload_hash=payload_hash,
+            response_data=response_data,
+        )
+    return None
 
 
 class DatabaseAttemptRepository:
@@ -291,41 +358,116 @@ class DatabaseAttemptRepository:
                     status_code=status.HTTP_409_CONFLICT,
                 )
 
-            if row.mode == "private":
-                row.problem_text = (
-                    record.confirmed_problem_text
-                    or record.extracted_problem_text
-                    or row.problem_text
-                    or "Untitled problem"
-                )
-
-            if record.status == "submitted":
-                row.status = "submitted"
-                row.submitted_at = record.submitted_at or utc_now()
-            else:
-                row.status = "draft"
-                row.submitted_at = None
-
-            row.language = record.language
-            row.confirmation_status = record.confirmation_status
-            row.extracted_problem_text = record.extracted_problem_text
-            row.extracted_equations_json = _json_dumps(record.extracted_equations)
-            row.extracted_lines_json = _json_dumps(record.extracted_lines)
-            row.confirmed_problem_text = record.confirmed_problem_text
-            row.confirmed_equations_json = _json_dumps(record.confirmed_equations)
-            row.confirmed_lines_json = _json_dumps(record.confirmed_lines)
-            row.confirmed_working = "\n".join(record.confirmed_lines)
-            row.last_checked_lines_json = _json_dumps(record.last_checked_lines)
-            row.attempt_count = record.attempt_count
-            row.hint_progress = record.hint_progress
-            row.answer_locked = record.answer_locked
-            if record.bump_version:
-                row.version += 1
-            row.updated_at = utc_now()
+            _apply_record_to_row(row, record)
 
             db.commit()
             db.refresh(row)
             return _db_to_record(db, row)
+
+    async def get_idempotent_check(
+        self, attempt_id: str, request_id: str
+    ) -> StoredIdempotentCheck | None:
+        db_req_id = _db_request_id(request_id)
+        with self._session_factory() as db:
+            attempt_row = _resolve_attempt(db, attempt_id)
+            if attempt_row is None:
+                return None
+            existing = db.scalar(
+                select(StepCheck).where(
+                    StepCheck.attempt_id == attempt_row.id,
+                    StepCheck.request_id == db_req_id,
+                )
+            )
+            if existing is None:
+                return None
+            return _parse_stored_step_check(existing, request_id)
+
+    async def commit_check_and_save_attempt(
+        self,
+        record: AttemptRecord,
+        *,
+        request_id: str | None,
+        payload_hash: str,
+        response_data: dict[str, object],
+        step_number: int,
+        is_correct: bool,
+        misconception_category: str | None,
+        hint: str | None,
+    ) -> tuple[bool, dict[str, object] | None]:
+        db_req_id = _db_request_id(request_id) if request_id is not None else str(uuid4())
+        with self._session_factory() as db:
+            row = _resolve_attempt(db, record.id)
+            if row is None:
+                raise AppError(
+                    code="ATTEMPT_NOT_FOUND",
+                    message="Attempt not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+
+            if request_id is not None:
+                existing = db.scalar(
+                    select(StepCheck).where(
+                        StepCheck.attempt_id == row.id,
+                        StepCheck.request_id == db_req_id,
+                    )
+                )
+                if existing is not None:
+                    stored = _parse_stored_step_check(existing, request_id)
+                    if stored is not None and stored.payload_hash == payload_hash:
+                        return True, stored.response_data
+                    raise AppError(
+                        code="REQUEST_ID_CONFLICT",
+                        message="This request_id was already used with a different check payload.",
+                        status_code=status.HTTP_409_CONFLICT,
+                    )
+
+            _apply_record_to_row(row, record)
+
+            should_insert_step_check = (request_id is not None) or (
+                row.mode == "assignment" and bool(misconception_category)
+            )
+            if should_insert_step_check:
+                stored_payload = json.dumps(
+                    {"payloadHash": payload_hash, "response": response_data},
+                    ensure_ascii=False,
+                )
+                step_check = StepCheck(
+                    attempt_id=row.id,
+                    request_id=db_req_id,
+                    step_number=max(step_number, 1),
+                    submitted_step=stored_payload,
+                    is_correct=is_correct,
+                    misconception_category=(
+                        misconception_category
+                        if row.mode == "assignment" and misconception_category
+                        else None
+                    ),
+                    hint=hint,
+                )
+                db.add(step_check)
+
+            try:
+                db.commit()
+                return False, None
+            except IntegrityError as exc:
+                db.rollback()
+                if request_id is not None:
+                    existing = db.scalar(
+                        select(StepCheck).where(
+                            StepCheck.attempt_id == row.id,
+                            StepCheck.request_id == db_req_id,
+                        )
+                    )
+                    if existing is not None:
+                        stored = _parse_stored_step_check(existing, request_id)
+                        if stored is not None and stored.payload_hash == payload_hash:
+                            return True, stored.response_data
+                        raise AppError(
+                            code="REQUEST_ID_CONFLICT",
+                            message="This request_id was already used with a different check payload.",
+                            status_code=status.HTTP_409_CONFLICT,
+                        ) from exc
+                raise
 
     async def list_attempts_by_owner(
         self, owner_id: str, mode: AttemptMode

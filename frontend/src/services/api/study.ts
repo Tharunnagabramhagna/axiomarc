@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { request, ApiError, fixtureMode } from './http'
+import { request, ApiError, fixtureMode, randomId } from './http'
 import type { Language } from './session'
 
 import { attempt, work, type Attempt, type Work } from './work'
@@ -425,7 +425,7 @@ export const study = {
         '/api/attempts/' + encodeURIComponent(id) + '/check',
         'POST',
         liveCheck,
-        { lines, language, isFinal },
+        { request_id: randomId(), lines, language, isFinal },
         signal,
       )
       if (raw.status === 'unverified') {
@@ -501,7 +501,7 @@ export const study = {
       signal,
     )
     if (raw.answerLocked || !raw.finalAnswer) {
-      throw new ApiError('denied', 403)
+      throw new ApiError('answer_locked', 403)
     }
     return {
       answerLocked: false as const,

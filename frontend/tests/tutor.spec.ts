@@ -129,7 +129,9 @@ test('quadratic sample, denied and authorized reveal, editing relocks', async ({
     { times: 1 },
   )
   await button(page, 'Request answer').click()
-  await expect(page.getByRole('alert')).toContainText('Access denied')
+  await expect(page.getByRole('alert')).toContainText(
+    'The final answer is still locked',
+  )
   await expect(button(page, 'Answer locked')).toBeDisabled()
   await button(page, 'Check steps').click()
   await button(page, 'Request answer').click()

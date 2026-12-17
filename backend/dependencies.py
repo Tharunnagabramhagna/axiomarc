@@ -192,11 +192,13 @@ def get_tutor_service(
 def get_attempt_service(
     repository: AttemptRepository = Depends(get_attempt_repository),
     insights_repository: InsightsRepository = Depends(get_insights_repository),
+    tutor_service: TutorService = Depends(get_tutor_service),
 ) -> AttemptService:
-    """Provide AttemptService wired to the active AttemptRepository and InsightsRepository."""
+    """Provide AttemptService wired to the active AttemptRepository, InsightsRepository, and TutorService."""
     return AttemptService(
         repository=repository,
         insights_repository=insights_repository,
+        tutor_service=tutor_service,
     )
 
 

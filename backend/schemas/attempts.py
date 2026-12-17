@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from backend.schemas.common import Language
 
@@ -99,9 +99,27 @@ class AttemptSummary(BaseModel):
 class AttemptCheckRequest(BaseModel):
     """Confirmed numbered working lines submitted for symbolic verification."""
 
+    request_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        validation_alias=AliasChoices("request_id", "requestId"),
+    )
     lines: list[str] = Field(..., min_length=1, max_length=50)
     language: Language = "en"
     isFinal: bool = False
+
+    @field_validator("request_id", mode="before")
+    @classmethod
+    def _clean_request_id(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("request_id must be a string.")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("request_id must not be blank.")
+        return cleaned
 
     @field_validator("lines")
     @classmethod

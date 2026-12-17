@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: float = 35.0
+    gemini_grounded_hints: bool = False
 
     # Database & session settings
     database_url: str | None = None

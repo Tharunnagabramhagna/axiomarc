@@ -3,7 +3,11 @@
 from collections import defaultdict
 from copy import deepcopy
 
-from backend.services.attempt_repository import AttemptMode, AttemptRecord
+from backend.services.attempt_repository import (
+    AttemptMode,
+    AttemptRecord,
+    StoredIdempotentCheck,
+)
 
 
 class InMemoryAttemptRepository:
@@ -14,6 +18,8 @@ class InMemoryAttemptRepository:
         self._class_owners: dict[str, str] = {}
         # (class_id, assignment_id_or_empty, category) -> set of distinct student_ids
         self._misconceptions: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+        # (attempt_id, request_id) -> StoredIdempotentCheck
+        self._idempotent_checks: dict[tuple[str, str], StoredIdempotentCheck] = {}
 
     def register_class(self, class_id: str, teacher_id: str) -> None:
         """Register a class owner for testing and standalone backend runs."""
@@ -52,6 +58,54 @@ class InMemoryAttemptRepository:
         saved.bump_version = False
         self._records[saved.id] = saved
         return deepcopy(saved)
+
+    async def get_idempotent_check(
+        self, attempt_id: str, request_id: str
+    ) -> StoredIdempotentCheck | None:
+        return self._idempotent_checks.get((attempt_id, request_id))
+
+    async def commit_check_and_save_attempt(
+        self,
+        record: AttemptRecord,
+        *,
+        request_id: str | None,
+        payload_hash: str,
+        response_data: dict[str, object],
+        step_number: int,
+        is_correct: bool,
+        misconception_category: str | None,
+        hint: str | None,
+    ) -> tuple[bool, dict[str, object] | None]:
+        _ = (step_number, is_correct, hint)
+        if request_id is not None:
+            existing = self._idempotent_checks.get((record.id, request_id))
+            if existing is not None:
+                if existing.payload_hash == payload_hash:
+                    return True, deepcopy(existing.response_data)
+                from fastapi import status
+                from backend.core.errors import AppError
+
+                raise AppError(
+                    code="REQUEST_ID_CONFLICT",
+                    message="This request_id was already used with a different check payload.",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
+
+        await self.save_attempt(record)
+        if request_id is not None:
+            self._idempotent_checks[(record.id, request_id)] = StoredIdempotentCheck(
+                request_id=request_id,
+                payload_hash=payload_hash,
+                response_data=deepcopy(response_data),
+            )
+        if record.mode == "class" and record.class_id and misconception_category:
+            await self.record_misconception(
+                class_id=record.class_id,
+                assignment_id=record.assignment_id,
+                student_id=record.owner_id,
+                category=misconception_category,
+            )
+        return False, None
 
     async def list_attempts_by_owner(
         self, owner_id: str, mode: AttemptMode

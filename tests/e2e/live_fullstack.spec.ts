@@ -102,6 +102,22 @@ test('full-stack live browser E2E: teacher, student, SymPy step verification, re
   await expect(joinDialog).toBeHidden()
   await expect(student.getByText('Live Class 10A')).toBeVisible()
 
+  // Membership persists across reload
+  await student.reload()
+  await expect(student.getByText('Live Class 10A')).toBeVisible()
+
+  // Joining the same class twice surfaces ALREADY_ENROLLED without duplicate membership
+  await student.getByRole('button', { name: 'Join class' }).first().click()
+  const dupDialog = student.getByRole('dialog')
+  await dupDialog.getByLabel('Class code').fill(joinCode)
+  await dupDialog.getByRole('button', { name: 'Join class' }).click()
+  await expect(dupDialog.getByRole('alert')).toContainText('already enrolled')
+  await dupDialog.getByRole('button', { name: 'Close' }).click()
+
+  // Teacher sees enrolled student count on Manage classes
+  await page.reload()
+  await expect(page.getByText('Enrolled students:')).toContainText('1')
+
   await student.getByRole('button', { name: 'View questions' }).click()
   await student.getByText('Open question 1').click()
   await expect(student.locator('.question p')).toHaveText('2x+3=11')
@@ -495,4 +511,63 @@ test('live browser regression: exact linear replacement and quadratic final/inco
   await page.getByLabel('Line 2', { exact: true }).fill('x = 2 or x = 3')
   await page.getByRole('button', { name: 'Check final answer', exact: true }).click()
   await expect(page.getByText('Complete and correct')).toBeVisible()
+})
+
+test('same-browser multi-tab session sync and role-mismatch error clarity', async ({
+  browser,
+}) => {
+  const unique = Date.now()
+  const ctx = await browser.newContext({ baseURL: 'http://127.0.0.1:8010' })
+  const tab1 = await ctx.newPage()
+  const tab2 = await ctx.newPage()
+
+  // Tab 1 signs up as a student and sits on /classes
+  await signUpStudent(tab1, `tab1-${unique}`)
+  await tab1
+    .getByRole('navigation', { name: 'Workspace' })
+    .getByRole('link', { name: 'Classes', exact: true })
+    .click()
+  await expect(tab1.getByRole('heading', { name: 'My classes' })).toBeVisible()
+
+  // Tab 2 in the SAME browser context signs out and registers as a teacher (overwriting shared session cookie)
+  await tab2.goto('/student')
+  await tab2.getByRole('button', { name: 'Sign out' }).click()
+  await tab2.goto('/teacher/sign-up')
+  await tab2.getByLabel('Full name').fill('Raju')
+  await tab2.getByLabel('Email').fill(`raju.${unique}@school.edu`)
+  await tab2.getByLabel('Password', { exact: true }).fill('TeacherPass123!')
+  await tab2.getByLabel('Confirm password').fill('TeacherPass123!')
+  await tab2.getByRole('button', { name: 'Create account' }).click()
+  await expect(tab2.getByText('Choose your language')).toBeVisible()
+  await tab2.getByLabel('English', { exact: true }).check()
+  await tab2.getByRole('button', { name: 'Continue' }).click()
+  await expect(tab2).toHaveURL(/\/teacher$/)
+
+  // Create class Maths in Tab 2
+  await tab2.getByRole('button', { name: 'Create class' }).first().click()
+  const classDialog = tab2.getByRole('dialog')
+  await classDialog.getByLabel('Class name').fill('Maths')
+  await classDialog.getByRole('button', { name: 'Create class' }).click()
+  await expect(classDialog).toBeHidden()
+
+  // Switching back to Tab 1 syncs Tab 1 to the active Teacher session (never stays stale Student)
+  await tab1.bringToFront()
+  await tab1.dispatchEvent('body', 'focus')
+  await expect(tab1.getByText('Teacher studio')).toBeVisible()
+  await expect(tab1.getByText('Raju')).toBeVisible()
+
+  // Direct API check: teacher session calling /api/classes/join gets 403 ROLE_FORBIDDEN (not generic lock)
+  const joinCode = await tab2.locator('main strong.font-mono').first().innerText()
+  const joinRes = await tab1.evaluate(async (code) => {
+    const res = await fetch('/api/classes/join', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+    return { status: res.status, body: await res.json() }
+  }, joinCode)
+  expect(joinRes.status).toBe(403)
+  expect(joinRes.body?.error?.code).toBe('ROLE_FORBIDDEN')
+
+  await ctx.close()
 })

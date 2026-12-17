@@ -41,6 +41,15 @@ class AttemptRecord:
     submitted_at: datetime | None = None
 
 
+@dataclass(frozen=True)
+class StoredIdempotentCheck:
+    """Stored check result keyed by (attempt_id, request_id)."""
+
+    request_id: str
+    payload_hash: str
+    response_data: dict[str, object]
+
+
 class AttemptRepository(Protocol):
     """Interface that Ram's database/ layer implements for attempt persistence."""
 
@@ -54,6 +63,30 @@ class AttemptRepository(Protocol):
 
     async def save_attempt(self, record: AttemptRecord) -> AttemptRecord:
         """Persist updates to an existing attempt record."""
+        ...
+
+    async def get_idempotent_check(
+        self, attempt_id: str, request_id: str
+    ) -> StoredIdempotentCheck | None:
+        """Return a stored check result for (attempt_id, request_id), if any."""
+        ...
+
+    async def commit_check_and_save_attempt(
+        self,
+        record: AttemptRecord,
+        *,
+        request_id: str | None,
+        payload_hash: str,
+        response_data: dict[str, object],
+        step_number: int,
+        is_correct: bool,
+        misconception_category: str | None,
+        hint: str | None,
+    ) -> tuple[bool, dict[str, object] | None]:
+        """Transactionally persist attempt updates and StepCheck idempotency record.
+
+        Returns (was_duplicate, stored_response_data_if_duplicate).
+        """
         ...
 
     async def list_attempts_by_owner(

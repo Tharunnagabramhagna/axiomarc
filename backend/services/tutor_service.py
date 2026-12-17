@@ -187,6 +187,42 @@ def _is_unavailable_error(exc: APIError) -> bool:
     )
 
 
+class _WireGroundedFeedback(BaseModel):
+    hint: str
+    explanation: str
+
+
+def _contains_leaked_answer(
+    text: str,
+    *,
+    forbidden_answer: str | None,
+    visible_input_text: str,
+) -> bool:
+    """Return True if generated feedback appears to reveal an unrevealed final root."""
+    if not forbidden_answer or not text:
+        return False
+    lower_text = text.lower()
+    lower_ans = forbidden_answer.lower().strip()
+    if lower_ans and lower_ans in lower_text:
+        return True
+    if "=" in lower_ans:
+        var_part, vals_part = (p.strip() for p in lower_ans.split("=", 1))
+        for raw_val in vals_part.split(","):
+            val = raw_val.strip()
+            if not val:
+                continue
+            if f"{var_part} = {val}" in lower_text or f"{var_part}={val}" in lower_text:
+                if f"{var_part} = {val}" not in visible_input_text.lower() and f"{var_part}={val}" not in visible_input_text.lower():
+                    return True
+            if val not in visible_input_text and (
+                len(val) > 1 or val.isdigit()
+            ):
+                import re as _re
+                if _re.search(rf"(?<![\w.]){_re.escape(val)}(?![\w.])", lower_text):
+                    return True
+    return False
+
+
 class TutorService:
     """Handles photo-to-text extraction via server-side Gemini configuration."""
 
@@ -336,3 +372,78 @@ class TutorService:
             if len(self._cache) > _MAX_CACHE_ENTRIES:
                 self._cache.popitem(last=False)
         return result
+
+    def _invoke_feedback_sync(self, prompt: str) -> str:
+        assert self._settings.gemini_api_key is not None
+        client = self._client_factory(self._settings.gemini_api_key.get_secret_value())
+        response = client.models.generate_content(
+            model=self._settings.gemini_model,
+            contents=[prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=_WireGroundedFeedback,
+                temperature=0.2,
+            ),
+        )
+        return getattr(response, "text", "") or ""
+
+    async def generate_grounded_feedback(
+        self,
+        *,
+        problem_text: str,
+        lines: list[str],
+        status_val: str,
+        first_wrong_line: int | None,
+        category: str | None,
+        language: str,
+        base_hint: str | None,
+        base_explanation: str | None,
+        forbidden_answer: str | None = None,
+    ) -> tuple[str | None, str | None]:
+        """Generate a SymPy-grounded EN/HI hint and explanation without overriding verification or leaking roots."""
+        if (
+            not self._settings.gemini_grounded_hints
+            or not self._settings.has_gemini_key()
+            or self._settings.app_env == "test"
+            or status_val not in ("incorrect", "incomplete")
+            or not base_hint
+        ):
+            return base_hint, base_explanation
+
+        lang_label = "Hindi (Devanagari)" if language == "hi" else "English"
+        prompt = (
+            "You are AxiomArc's Socratic math tutor.\n"
+            f"Respond ONLY in {lang_label} as JSON with keys 'hint' and 'explanation'.\n"
+            "Rules:\n"
+            "1. Stay strictly consistent with the SymPy verification result below. Do not override it.\n"
+            "2. NEVER reveal, solve, or mention the final answer or missing root values.\n"
+            "3. Keep the explanation concise (1-2 sentences) and the hint Socratic (guiding question).\n"
+            f"Problem: {problem_text}\n"
+            f"Steps: {json.dumps(lines, ensure_ascii=False)}\n"
+            f"Verified status: {status_val}\n"
+            f"First wrong line: {first_wrong_line}\n"
+            f"Category: {category}\n"
+            f"Baseline explanation: {base_explanation or ''}\n"
+            f"Baseline hint: {base_hint}\n"
+        )
+        visible_input = f"{problem_text}\n" + "\n".join(lines)
+        try:
+            raw = await asyncio.wait_for(
+                asyncio.to_thread(self._invoke_feedback_sync, prompt),
+                timeout=min(self._settings.gemini_timeout_seconds, 5.0),
+            )
+            parsed = _WireGroundedFeedback.model_validate(json.loads(raw))
+            hint_clean = parsed.hint.strip()
+            expl_clean = parsed.explanation.strip()
+            if not hint_clean or not expl_clean:
+                return base_hint, base_explanation
+            if _contains_leaked_answer(
+                f"{hint_clean}\n{expl_clean}",
+                forbidden_answer=forbidden_answer,
+                visible_input_text=visible_input,
+            ):
+                logger.warning("Rejected Gemini feedback that appeared to leak final answer.")
+                return base_hint, base_explanation
+            return hint_clean, expl_clean
+        except Exception:
+            return base_hint, base_explanation
