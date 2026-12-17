@@ -340,3 +340,55 @@ def test_assumption_needed_marks_unverified_with_next_action() -> None:
     assert res.outcome == "unverified"
     assert res.next_action is not None
     assert "domain" in res.next_action.lower() or "assumption" in (res.explanation or "").lower()
+
+
+def test_property_based_linear_and_quadratic_equivalences() -> None:
+    import random
+
+    rng = random.Random(20261217)
+    # 15 random linear problems: a*x + b = c -> a*x = c - b -> x = (c - b)/a
+    for _ in range(15):
+        a = rng.choice([-5, -3, -2, 2, 3, 4, 5])
+        x_sol = rng.randint(-8, 8)
+        b = rng.randint(-12, 12)
+        if b == 0:
+            b = 3
+        c = a * x_sol + b
+        steps_ok = [
+            f"{a}x + ({b}) = {c}",
+            f"{a}x = {c - b}",
+            f"x = {x_sol}",
+        ]
+        res_ok = verify_steps(steps_ok, language="en", is_final=True)
+        assert res_ok.status == "correct" and res_ok.outcome == "complete_and_correct"
+
+        # Perturb line 2 into wrong arithmetic/sign -> must flag exact line 2
+        steps_bad = [
+            f"{a}x + ({b}) = {c}",
+            f"{a}x = {c + b}",
+            f"x = {x_sol}",
+        ]
+        res_bad = verify_steps(steps_bad, language="en")
+        assert res_bad.status == "incorrect" and res_bad.first_wrong_line == 2
+
+    # 15 random quadratics: (x - r1)(x - r2) = 0 expanded vs factored vs root set
+    for _ in range(15):
+        r1 = rng.randint(-7, 7)
+        r2 = rng.randint(-7, 7)
+        if r1 == r2:
+            r2 = r1 + 2
+        s = -(r1 + r2)
+        p = r1 * r2
+        expanded = f"x^2 + ({s})x + ({p}) = 0"
+        factored = f"(x - ({r1}))(x - ({r2})) = 0"
+        roots = f"x = {r2} or x = {r1}"
+        q_ok = verify_steps([expanded, factored, roots], language="en", is_final=True)
+        assert q_ok.status == "correct" and q_ok.outcome == "complete_and_correct"
+
+        # Drop one root as final -> incomplete
+        q_inc = verify_steps([expanded, factored, f"x = {r1}"], language="en", is_final=True)
+        assert q_inc.status == "incomplete" and q_inc.outcome == "incomplete_solution"
+
+        # Wrong factor -> flag exact line 2
+        q_bad = verify_steps([expanded, f"(x - ({r1 + 1}))(x - ({r2})) = 0"], language="en")
+        assert q_bad.status == "incorrect" and q_bad.first_wrong_line == 2

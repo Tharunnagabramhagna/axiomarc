@@ -951,3 +951,224 @@ def test_concurrent_capacity_admin_and_code_regeneration_races(tmp_path: Path) -
             assert any(r["id"] == cls["id"] for r in s0_classes.json()["rooms"])
 
     asyncio.run(_race_regen_and_join())
+
+
+def test_scenario_c_1200_concurrent_enrollments_and_100k_volume_queries(tmp_path: Path) -> None:
+    """Scenario C (0->1000 via 1200 concurrent joins) + 100k-user seeded query-plan benchmark."""
+    from datetime import datetime, timedelta, timezone
+    import time
+    from sqlalchemy import func
+    from backend.core.security import generate_session_token, hash_password, hash_session_token
+    from database.models import Assignment, Attempt, Session as DbSession
+
+    app, settings, _db = _make_app(tmp_path, "scale_1200.db")
+    sf = get_session_factory(settings)
+    tc_teacher = TestClient(app)
+    teacher_id = int(_register_user(tc_teacher, email="big_t@school.edu", role="teacher", name="Big T"))
+    big_cls = tc_teacher.post("/api/classes", json={"name": "Hall 1000", "maxStudents": 1000}).json()
+    big_code = big_cls["code"]
+
+    pw_hash = hash_password("x")
+    expires = datetime.now(timezone.utc) + timedelta(hours=4)
+    tokens: list[str] = []
+    # Fast Core bulk insert of 1,200 distinct eligible students + sessions
+    with sf() as db:
+        conn = db.connection()
+        now = datetime.now(timezone.utc)
+        user_rows = [
+            {
+                "email": f"sc1200_{i}@school.edu",
+                "password_hash": pw_hash,
+                "role": "student",
+                "name": f"SC {i:04d}",
+                "created_at": now,
+            }
+            for i in range(1200)
+        ]
+        conn.execute(User.__table__.insert(), user_rows)
+        sids = list(
+            db.scalars(select(User.id).where(User.role == "student").order_by(User.id.asc())).all()
+        )
+        assert len(sids) == 1200
+        sess_rows = []
+        for sid in sids:
+            raw = generate_session_token()
+            tokens.append(raw)
+            sess_rows.append(
+                {
+                    "user_id": sid,
+                    "token_hash": hash_session_token(raw),
+                    "expires_at": expires,
+                    "created_at": now,
+                }
+            )
+        conn.execute(DbSession.__table__.insert(), sess_rows)
+        db.commit()
+
+    async def _join_1200() -> None:
+        sem = asyncio.Semaphore(60)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver", timeout=60.0
+        ) as ac:
+            async def _one(tok: str):
+                async with sem:
+                    return await ac.post(
+                        "/api/classes/join",
+                        headers={"Cookie": f"axiomarc_session={tok}"},
+                        json={"code": big_code},
+                    )
+
+            resps = await asyncio.gather(*[_one(t) for t in tokens])
+            ok = [r for r in resps if r.status_code == 200]
+            full = [r for r in resps if r.status_code == 409]
+            assert len(ok) == 1000
+            assert len(full) == 200
+            assert all(r.json()["error"]["code"] == "CLASSROOM_FULL" for r in full)
+            assert all(r.status_code < 500 for r in resps)
+
+    asyncio.run(_join_1200())
+
+    # Verify DB count + roster search across 1,000 enrolled students
+    with sf() as db:
+        cid = db.scalar(select(Class.id).where(Class.public_id == big_cls["id"]))
+        assert db.scalar(select(func.count(Membership.id)).where(Membership.class_id == cid)) == 1000
+
+    roster_p1 = tc_teacher.get(f"/api/classes/{big_cls['id']}/students?page=1&pageSize=20")
+    assert roster_p1.status_code == 200
+    assert roster_p1.json()["studentCount"] == 1000
+    assert roster_p1.json()["total"] == 1000
+
+    roster_search = tc_teacher.get(f"/api/classes/{big_cls['id']}/students?page=1&pageSize=20&q=SC%200999")
+    assert roster_search.status_code == 200
+    assert roster_search.json()["studentCount"] == 1000
+    assert roster_search.json()["total"] == 1
+    assert roster_search.json()["items"][0]["name"] == "SC 0999"
+
+    # Seed 100,000 synthetic users + 2,000 classes into the same DB and verify indexed O(log N) lookups
+    with sf() as db:
+        conn = db.connection()
+        now = datetime.now(timezone.utc)
+        for batch_start in range(0, 100_000, 10_000):
+            conn.execute(
+                User.__table__.insert(),
+                [
+                    {
+                        "email": f"vol_{k}@school.edu",
+                        "password_hash": "h",
+                        "role": "student",
+                        "name": f"Vol {k}",
+                        "created_at": now,
+                    }
+                    for k in range(batch_start, batch_start + 10_000)
+                ],
+            )
+        conn.execute(
+            Class.__table__.insert(),
+            [
+                {
+                    "teacher_id": teacher_id,
+                    "public_id": f"vol-cls-{k}",
+                    "name": f"Vol Class {k}",
+                    "join_code": f"ARCVOL{k:04d}",
+                    "max_students": 1000,
+                    "enrollment_open": True,
+                    "created_at": now,
+                }
+                for k in range(2000)
+            ],
+        )
+        db.commit()
+
+    with sf() as db:
+        t0 = time.perf_counter()
+        from database.queries import get_class_by_join_code
+
+        found = get_class_by_join_code(db, "arcvol1999")
+        lookup_ms = (time.perf_counter() - t0) * 1000
+        assert found is not None
+        assert lookup_ms < 50.0
+        plan = " ".join(
+            str(r[-1])
+            for r in db.execute(
+                text("EXPLAIN QUERY PLAN SELECT * FROM classes WHERE join_code = 'ARCVOL1999'")
+            ).all()
+        )
+        assert "USING INDEX ix_classes_join_code" in plan
+
+
+def test_active_rate_limit_bucket_survives_noise_eviction_and_roster_search(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+    from backend.core.rate_limit import SlidingWindowRateLimiter
+
+    # Active throttled bucket must NOT be evicted ahead of single-hit noise probes
+    lim = SlidingWindowRateLimiter(max_buckets=50)
+    for _ in range(5):
+        lim.record_and_check("attacker@school.edu:1.2.3.4", limit=5)
+    assert lim.record_and_check("attacker@school.edu:1.2.3.4", limit=5)[0] is False
+
+    for i in range(500):
+        lim.record_and_check(f"noise_{i}:9.9.9.9", limit=5)
+    assert lim.bucket_count() == 50
+    still_blocked, retry_after = lim.record_and_check("attacker@school.edu:1.2.3.4", limit=5)
+    assert still_blocked is False and retry_after >= 1
+
+    # Alembic 4c1d2e3f4a5b safely blocks if two legacy codes collide on canonicalization
+    repo_root = Path(__file__).resolve().parents[2]
+    col_db = tmp_path / "mig_collision.db"
+    col_url = f"sqlite:///{col_db.as_posix()}"
+    env = os.environ.copy()
+    env["DATABASE_URL"] = col_url
+    up1 = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "3b9c1d2e3f4a"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert up1.returncode == 0
+    eng = create_engine(col_url)
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (email, password_hash, role, name, created_at) "
+                "VALUES ('col_t@s.edu', 'h', 'teacher', 'T', '2026-12-17 00:00:00')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO classes (teacher_id, name, join_code, created_at) VALUES "
+                "(1, 'C1', 'arcdup', '2026-12-17 00:00:00'), "
+                "(1, 'C2', ' ARCDUP ', '2026-12-17 00:00:00')"
+            )
+        )
+    up2 = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert up2.returncode != 0
+    assert "Migration blocked" in (up2.stderr + up2.stdout)
+
+    # Roster search escapes LIKE metacharacters (% and _) safely
+    app, _s, _d = _make_app(tmp_path, "roster_like.db")
+    tc = TestClient(app)
+    _register_user(tc, email="like_t@school.edu", role="teacher", name="Like T")
+    room = tc.post("/api/classes", json={"name": "<script>alert(1)</script> Math", "maxStudents": 100}).json()
+    stu = TestClient(app)
+    _register_user(stu, email="pct_user@school.edu", role="student", name="100% Real")
+    assert stu.post("/api/classes/join", json={"code": room["code"]}).status_code == 200
+    stu2 = TestClient(app)
+    _register_user(stu2, email="plain@school.edu", role="student", name="Bob Plain")
+    assert stu2.post("/api/classes/join", json={"code": room["code"]}).status_code == 200
+    r_pct = tc.get(f"/api/classes/{room['id']}/students?q=100%25")
+    assert r_pct.status_code == 200
+    assert r_pct.json()["total"] == 1
+    r_wild = tc.get(f"/api/classes/{room['id']}/students?q=%25")
+    assert r_wild.status_code == 200
+    assert r_wild.json()["total"] == 1
