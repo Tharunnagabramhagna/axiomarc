@@ -136,6 +136,22 @@ export function Failure({
       'You are already enrolled in this class.',
       'आप पहले से ही इस कक्षा में जुड़े हुए हैं।',
     ),
+    classroom_full: t(
+      'This classroom is full. No seats are remaining.',
+      'यह कक्षा भर चुकी है। कोई सीट उपलब्ध नहीं है।',
+    ),
+    enrollment_paused: t(
+      'Enrollment for this class is currently paused by the teacher.',
+      'शिक्षक ने अभी इस कक्षा में नया प्रवेश रोक रखा है।',
+    ),
+    capacity_below_enrollment: t(
+      'Cannot reduce capacity below the current number of enrolled students.',
+      'वर्तमान जुड़े छात्रों की संख्या से कम क्षमता नहीं रखी जा सकती।',
+    ),
+    rate_limited: t(
+      'Too many requests. Please wait a moment and try again.',
+      'बहुत अधिक अनुरोध। कृपया थोड़ा इंतज़ार करें और फिर कोशिश करें।',
+    ),
     invalid: t(
       'Unexpected response. Please retry.',
       'अमान्य जवाब मिला। फिर कोशिश करें।',

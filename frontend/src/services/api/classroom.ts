@@ -3,6 +3,7 @@ import { fixtureMode, request } from './http'
 import { scenario } from './study'
 import {
   assignment,
+  classRoster,
   classroom,
   insights,
   snapshot,
@@ -22,16 +23,64 @@ const liveInsightsResponse = z.object({
   ),
 })
 
+export type CreateClassInput =
+  | string
+  | {
+      name: string
+      maxStudents?: number
+      enrollmentOpen?: boolean
+      requestId?: string
+    }
+
 export const classroomApi = {
   list: (signal: AbortSignal) =>
     fixtureMode
       ? scenario('school', snapshot, undefined, signal)
       : request('/api/classes', 'GET', snapshot, undefined, signal),
-  create: async (name: string) => {
-    if (fixtureMode) return scenario('create', z.string(), { name })
-    const created = await request('/api/classes', 'POST', classroom, { name })
+  create: async (input: CreateClassInput) => {
+    const payload = typeof input === 'string' ? { name: input } : input
+    if (fixtureMode) return scenario('create', z.string(), payload)
+    const created = await request('/api/classes', 'POST', classroom, payload)
     return created.id
   },
+  update: (
+    classId: string,
+    payload: { maxStudents?: number; enrollmentOpen?: boolean },
+  ) =>
+    fixtureMode
+      ? scenario('updateClass', classroom, { classId, ...payload })
+      : request(
+          '/api/classes/' + encodeURIComponent(classId),
+          'PATCH',
+          classroom,
+          payload,
+        ),
+  regenerateCode: (classId: string) =>
+    fixtureMode
+      ? scenario('regenerateCode', classroom, { classId, confirm: true })
+      : request(
+          '/api/classes/' + encodeURIComponent(classId) + '/regenerate-code',
+          'POST',
+          classroom,
+          { confirm: true },
+        ),
+  roster: (
+    classId: string,
+    page: number,
+    pageSize: number,
+    signal?: AbortSignal,
+  ) =>
+    fixtureMode
+      ? scenario('roster', classRoster, { classId, page, pageSize }, signal)
+      : request(
+          '/api/classes/' +
+            encodeURIComponent(classId) +
+            `/students?page=${page}&pageSize=${pageSize}`,
+          'GET',
+          classRoster,
+          undefined,
+          signal,
+        ),
   join: async (code: string) => {
     if (fixtureMode) return scenario('join', z.string(), { code })
     const joined = await request('/api/classes/join', 'POST', classroom, {

@@ -2,6 +2,17 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { capture, signIn } from './helpers'
 
+async function waitForTheme(page: Page, theme: 'light' | 'dark') {
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+  await page.evaluate(async () => {
+    await Promise.all(
+      document
+        .getAnimations()
+        .map((anim) => anim.finished.catch(() => undefined)),
+    )
+  })
+}
+
 async function assertNoOverflow(page: Page, width: number) {
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth,
@@ -35,7 +46,7 @@ test('accessibility scans across public and student routes in light and dark the
   await capture(page, 'landing-desktop-hi')
 
   await page.getByRole('button', { name: 'गहरी थीम' }).click()
-  await page.waitForTimeout(300)
+  await waitForTheme(page, 'dark')
   await assertAccessible(page, 'landing-dark-hi')
   await page.getByLabel('भाषा').selectOption('en')
   await capture(page, 'landing-desktop-dark')
@@ -43,7 +54,7 @@ test('accessibility scans across public and student routes in light and dark the
   await page.goto('/sign-in')
   await assertAccessible(page, 'sign-in-dark')
   await page.getByRole('button', { name: 'Light theme' }).click()
-  await page.waitForTimeout(300)
+  await waitForTheme(page, 'light')
   await assertAccessible(page, 'sign-in-light')
   await capture(page, 'sign-in-light')
 
@@ -63,7 +74,7 @@ test('accessibility scans across public and student routes in light and dark the
   await expect(page.locator('.wrong')).toBeVisible()
   await assertAccessible(page, 'student-tutor-light')
   await page.getByRole('button', { name: 'Dark theme' }).click()
-  await page.waitForTimeout(300)
+  await waitForTheme(page, 'dark')
   await assertAccessible(page, 'student-tutor-dark')
   await capture(page, 'tutor-quadratic-dark')
 
@@ -80,7 +91,7 @@ test('accessibility scans across teacher studio routes in light and dark themes'
   await page.setViewportSize({ width: 1366, height: 768 })
   await signIn(page, 'teacher', '/teacher')
   await page.getByRole('button', { name: 'Dark theme' }).click()
-  await page.waitForTimeout(300)
+  await waitForTheme(page, 'dark')
   await expect(page.getByText('Misconception snapshot')).toBeVisible()
   await assertAccessible(page, 'teacher-overview-dark')
   await page.getByRole('link', { name: 'Classes', exact: true }).click()

@@ -1,7 +1,16 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useSearchParams, useLocation } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Copy, GraduationCap, Plus, Users } from 'lucide-react'
+import {
+  Check,
+  Copy,
+  GraduationCap,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Users,
+} from 'lucide-react'
 import { useLocale } from '../../i18n/locale'
 import {
   EmptyState,
@@ -11,8 +20,9 @@ import {
   Skeleton,
 } from '../../components/shared/States'
 import { classroomApi } from '../../services/api/classroom'
+import { randomId } from '../../services/api/http'
 import type { Account } from '../../services/api/session'
-import type { Classroom } from '../../services/api/school'
+import { CLASS_CAPACITIES, type Classroom } from '../../services/api/school'
 import { Assignments } from './Assignments'
 import { Insights } from './Insights'
 import './school.css'
@@ -103,11 +113,7 @@ export default function School({ account }: { account: Account }) {
               ))}
             </div>
             {teacher && room.code && (
-              <ClassCode
-                key={room.id}
-                code={room.code}
-                studentCount={room.studentCount}
-              />
+              <ClassCode key={room.id} room={room} code={room.code} />
             )}
             {!classes && (
               <Link className="link" to="/classes">
@@ -140,54 +146,311 @@ export default function School({ account }: { account: Account }) {
 }
 
 function ClassCode({
+  room,
   code,
-  studentCount,
 }: {
+  room: Classroom
   code: NonNullable<Classroom['code']>
-  studentCount?: number | null | undefined
 }) {
   const { t } = useLocale()
+  const cache = useQueryClient()
+  const maxStudents = room.maxStudents ?? 100
+  const studentCount = room.studentCount ?? 0
+  const remainingSeats =
+    room.remainingSeats ?? Math.max(0, maxStudents - studentCount)
+  const enrollmentOpen = room.enrollmentOpen ?? true
+  const status = !enrollmentOpen
+    ? 'paused'
+    : studentCount >= maxStudents
+      ? 'full'
+      : 'open'
+  const [selectedCap, setSelectedCap] = useState(maxStudents)
+  const [confirmRegen, setConfirmRegen] = useState(false)
+  const [rosterOpen, setRosterOpen] = useState(false)
+
   const copy = useMutation({
     mutationFn: async () => {
       await navigator.clipboard.writeText(code)
     },
   })
+  const updateRoom = useMutation({
+    mutationFn: (payload: { maxStudents?: number; enrollmentOpen?: boolean }) =>
+      classroomApi.update(room.id, payload),
+    onSuccess: async (updated) => {
+      setSelectedCap(updated.maxStudents)
+      await cache.invalidateQueries({ queryKey: ['school'] })
+    },
+  })
+  const regen = useMutation({
+    mutationFn: () => classroomApi.regenerateCode(room.id),
+    onSuccess: async () => {
+      setConfirmRegen(false)
+      await cache.invalidateQueries({ queryKey: ['school'] })
+    },
+  })
+
+  const pct = Math.min(100, Math.round((studentCount / maxStudents) * 100))
+  const statusLabel =
+    status === 'full'
+      ? t('Full', 'पूर्ण')
+      : status === 'paused'
+        ? t('Paused', 'रुका हुआ')
+        : t('Open', 'खुला')
+
   return (
-    <div>
-      <p>{t('Class code', 'कक्षा कोड')}</p>
-      <div className="row">
-        <strong className="font-mono tracking-widest">{code}</strong>
-        <button
-          type="button"
-          className="icon"
-          aria-label={t('Copy code', 'कोड कॉपी करें')}
-          onClick={() => copy.mutate()}
-        >
-          {copy.isSuccess ? <Check /> : <Copy />}
-        </button>
+    <div className="flow" style={{ gap: '12px' }}>
+      <div>
+        <div className="row spread">
+          <p>{t('Class code', 'कक्षा कोड')}</p>
+          <span className={`status-pill ${status}`}>{statusLabel}</span>
+        </div>
+        <div className="row">
+          {/* Keep code as the sole <strong> inside aside for stable e2e selector */}
+          <strong className="font-mono tracking-widest">{code}</strong>
+          <button
+            type="button"
+            className="icon"
+            aria-label={t('Copy code', 'कोड कॉपी करें')}
+            onClick={() => copy.mutate()}
+          >
+            {copy.isSuccess ? <Check /> : <Copy />}
+          </button>
+        </div>
+        <span role="status" className="text-sm">
+          {copy.error
+            ? t('Select the code to copy manually.', 'कोड चुनकर कॉपी करें।')
+            : copy.isSuccess
+              ? t('Copied', 'कॉपी हो गया')
+              : ''}
+        </span>
       </div>
-      {typeof studentCount === 'number' && (
+
+      <div className="capacity-summary">
         <p className="text-sm">
           {t('Enrolled students', 'जुड़े छात्र')}:{' '}
-          <span className="font-semibold">{studentCount}</span>
+          <span className="font-semibold">
+            {studentCount} / {maxStudents}
+          </span>{' '}
+          <span className="muted">
+            ({remainingSeats} {t('seats left', 'सीटें शेष')})
+          </span>
         </p>
-      )}
-      <span role="status">
-        {copy.error
-          ? t('Select the code to copy manually.', 'कोड चुनकर कॉपी करें।')
-          : copy.isSuccess
-            ? t('Copied', 'कॉपी हो गया')
-            : ''}
-      </span>
+        <div
+          className="meter"
+          role="progressbar"
+          aria-label={t('Classroom enrollment progress', 'कक्षा प्रवेश प्रगति')}
+          aria-valuemin={0}
+          aria-valuemax={maxStudents}
+          aria-valuenow={studentCount}
+        >
+          <span style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+
+      <div className="flow" style={{ gap: '8px' }}>
+        <label className="text-sm">
+          {t('Classroom capacity', 'कक्षा की क्षमता')}
+          <div className="row wrap-actions">
+            <select
+              aria-label={t('Update capacity', 'क्षमता बदलें')}
+              value={selectedCap}
+              onChange={(e) => setSelectedCap(Number(e.target.value))}
+            >
+              {CLASS_CAPACITIES.map((cap) => (
+                <option key={cap} value={cap}>
+                  {cap} {t('students', 'छात्र')}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn secondary"
+              disabled={selectedCap === maxStudents || updateRoom.isPending}
+              onClick={() => updateRoom.mutate({ maxStudents: selectedCap })}
+            >
+              {t('Save capacity', 'क्षमता सहेजें')}
+            </button>
+          </div>
+        </label>
+
+        <div className="row wrap-actions">
+          <button
+            type="button"
+            className="btn secondary"
+            disabled={updateRoom.isPending}
+            onClick={() =>
+              updateRoom.mutate({ enrollmentOpen: !enrollmentOpen })
+            }
+          >
+            {enrollmentOpen ? <Pause /> : <Play />}
+            {enrollmentOpen
+              ? t('Pause enrollment', 'प्रवेश रोकें')
+              : t('Reopen enrollment', 'प्रवेश खोलें')}
+          </button>
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => setConfirmRegen(true)}
+          >
+            <RefreshCw />
+            {t('Regenerate code', 'नया कोड बनाएँ')}
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className="btn secondary"
+          onClick={() => setRosterOpen(true)}
+        >
+          <Users />
+          {t('Student roster', 'छात्र सूची')} ({studentCount})
+        </button>
+
+        <Failure error={updateRoom.error ?? regen.error} />
+      </div>
+
       <p className="text-sm muted">
         {t(
           'Share this code with students. Join codes never grant teacher access.',
           'यह कोड छात्रों से साझा करें। कोड से शिक्षक अनुमति नहीं मिलती।',
         )}
       </p>
+
+      {confirmRegen && (
+        <Dialog
+          title={t('Regenerate class code?', 'क्या नया कक्षा कोड बनाएँ?')}
+          close={() => {
+            if (!regen.isPending) setConfirmRegen(false)
+          }}
+        >
+          <div className="flow">
+            <p className="muted">
+              {t(
+                'Generating a new code immediately invalidates the old code for future enrollments. Existing students and assignments remain unaffected.',
+                'नया कोड बनाने पर पुराना कोड नए प्रवेश के लिए तुरंत अमान्य हो जाएगा। पहले से जुड़े छात्र और असाइनमेंट सुरक्षित रहेंगे।',
+              )}
+            </p>
+            <Failure error={regen.error} />
+            <div className="row wrap-actions">
+              <button
+                type="button"
+                className="btn primary"
+                disabled={regen.isPending}
+                onClick={() => regen.mutate()}
+              >
+                {regen.isPending
+                  ? t('Updating…', 'अपडेट हो रहा है…')
+                  : t('Confirm regeneration', 'नया कोड पक्का करें')}
+              </button>
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={regen.isPending}
+                onClick={() => setConfirmRegen(false)}
+              >
+                {t('Cancel', 'रद्द करें')}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {rosterOpen && (
+        <RosterDialog
+          roomId={room.id}
+          roomName={room.name}
+          close={() => setRosterOpen(false)}
+        />
+      )}
     </div>
   )
 }
+
+function RosterDialog({
+  roomId,
+  roomName,
+  close,
+}: {
+  roomId: string
+  roomName: string
+  close: () => void
+}) {
+  const { t } = useLocale()
+  const [page, setPage] = useState(1)
+  const pageSize = 20
+  const roster = useQuery({
+    queryKey: ['roster', roomId, page],
+    queryFn: ({ signal }) =>
+      classroomApi.roster(roomId, page, pageSize, signal),
+    staleTime: 0,
+  })
+  const totalPages = roster.data
+    ? Math.max(1, Math.ceil(roster.data.total / roster.data.pageSize))
+    : 1
+  return (
+    <Dialog title={`${roomName} · ${t('Roster', 'छात्र सूची')}`} close={close}>
+      <div className="flow">
+        {roster.isPending ? (
+          <Skeleton rows={4} height={28} />
+        ) : roster.error ? (
+          <Failure error={roster.error} retry={roster.refetch} />
+        ) : (
+          <>
+            <p className="text-sm muted">
+              {roster.data.studentCount} / {roster.data.maxStudents}{' '}
+              {t('enrolled', 'जुड़े छात्र')} · {roster.data.remainingSeats}{' '}
+              {t('remaining', 'शेष')}
+            </p>
+            {roster.data.items.length === 0 ? (
+              <p className="muted">
+                {t('No students enrolled yet.', 'अभी कोई छात्र नहीं जुड़ा है।')}
+              </p>
+            ) : (
+              <table className="roster-table">
+                <thead>
+                  <tr>
+                    <th>{t('Name', 'नाम')}</th>
+                    <th>{t('Email', 'ईमेल')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {roster.data.items.map((stu) => (
+                    <tr key={stu.id}>
+                      <td>{stu.name}</td>
+                      <td className="muted">{stu.email}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <div className="row spread">
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                {t('Previous', 'पिछला')}
+              </button>
+              <span className="text-sm muted">
+                {page} / {totalPages}
+              </span>
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                {t('Next', 'अगला')}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </Dialog>
+  )
+}
+
 export function ClassForm({
   teacher,
   title,
@@ -202,14 +465,58 @@ export function ClassForm({
   const { t } = useLocale()
   const cache = useQueryClient()
   const [value, set] = useState('')
+  const [capacity, setCapacity] = useState<number>(100)
+  const [enrollmentOpen, setEnrollmentOpen] = useState(true)
+  const requestRef = useRef<{ sig: string; id: string }>({
+    sig: '',
+    id: randomId(),
+  })
+
+  function nextRequestId(name: string, cap: number, open: boolean): string {
+    const sig = `${name}|${cap}|${open}`
+    if (requestRef.current.sig !== sig) {
+      requestRef.current = { sig, id: randomId() }
+    }
+    return requestRef.current.id
+  }
+
   const submit = useMutation({
-    mutationFn: teacher ? classroomApi.create : classroomApi.join,
+    mutationFn: (name: string) =>
+      teacher
+        ? classroomApi.create({
+            name,
+            maxStudents: capacity,
+            enrollmentOpen,
+            requestId: nextRequestId(name, capacity, enrollmentOpen),
+          })
+        : classroomApi.join(name),
     onSuccess: async (id) => {
       await cache.invalidateQueries({ queryKey: ['school'] })
       selected(id)
       close()
     },
   })
+
+  function handleCapacityKeyDown(
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    idx: number,
+  ) {
+    let nextIdx: number | null = null
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      nextIdx = (idx + 1) % CLASS_CAPACITIES.length
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      nextIdx = (idx - 1 + CLASS_CAPACITIES.length) % CLASS_CAPACITIES.length
+    }
+    if (nextIdx !== null) {
+      e.preventDefault()
+      setCapacity(CLASS_CAPACITIES[nextIdx]!)
+      const parent = e.currentTarget.parentElement
+      const buttons =
+        parent?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+      buttons?.[nextIdx]?.focus()
+    }
+  }
+
   return (
     <Dialog
       title={title}
@@ -230,11 +537,59 @@ export function ClassForm({
             : t('Class code', 'कक्षा कोड')}
           <input
             required
-            maxLength={100}
+            maxLength={150}
             value={value}
             onChange={(e) => set(e.target.value)}
           />
         </label>
+        {teacher && (
+          <>
+            <div className="flow" style={{ gap: '8px' }}>
+              <span id="class-cap-label" className="text-sm font-semibold">
+                {t('Classroom capacity', 'कक्षा की क्षमता')}
+              </span>
+              <div
+                className="capacity-grid"
+                role="radiogroup"
+                aria-labelledby="class-cap-label"
+              >
+                {CLASS_CAPACITIES.map((cap, idx) => {
+                  const active = capacity === cap
+                  return (
+                    <button
+                      key={cap}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      tabIndex={active ? 0 : -1}
+                      className="capacity-card"
+                      onClick={() => setCapacity(cap)}
+                      onKeyDown={(e) => handleCapacityKeyDown(e, idx)}
+                    >
+                      <span>{cap}</span>
+                      <span className="capacity-check" aria-hidden="true">
+                        {active && <Check />}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+            <label className="row text-sm">
+              <input
+                type="checkbox"
+                checked={enrollmentOpen}
+                onChange={(e) => setEnrollmentOpen(e.target.checked)}
+              />
+              <span>
+                {t(
+                  'Enrollment open for students immediately',
+                  'छात्रों के लिए प्रवेश तुरंत खुला रखें',
+                )}
+              </span>
+            </label>
+          </>
+        )}
         <Failure error={submit.error} />
         <button
           disabled={!value.trim() || submit.isPending}
