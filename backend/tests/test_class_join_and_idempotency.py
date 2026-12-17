@@ -785,13 +785,23 @@ def test_residual_csrf_spoofed_headers_and_streaming_upload_limits(
     missing_both = client.post("/api/classes", json={"name": "NoOriginNoReferer"})
     assert missing_both.status_code == 403
 
-    # Missing Origin with valid production Referer succeeds
+    # Missing Origin with valid production Referer succeeds; explicit Sec-Fetch-Site: same-origin succeeds
     good_referer = client.post(
         "/api/classes",
         headers={"Referer": "https://axiomarc.vercel.app/classes"},
         json={"name": "VercelClass"},
     )
     assert good_referer.status_code == 201
+
+    same_origin_hdr = client.post(
+        "/api/classes",
+        headers={
+            "Origin": "https://axiomarc.vercel.app",
+            "Sec-Fetch-Site": "same-origin",
+        },
+        json={"name": "VercelSameOrigin"},
+    )
+    assert same_origin_hdr.status_code == 201
 
     # HEIC is explicitly rejected (unvalidated decoder not present)
     heic = client.post(
@@ -856,3 +866,96 @@ def test_residual_csrf_spoofed_headers_and_streaming_upload_limits(
             return resp.status_code
 
     assert asyncio.run(_chunked_stream_test()) == 413
+
+
+def test_repeated_is_final_incomplete_checks_cannot_bypass_answer_lock(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "isfinal_lock.db"
+    settings = Settings(
+        app_env="development",
+        database_url=f"sqlite:///{db_file.as_posix()}",
+        cors_origins=["http://localhost:5173"],
+    )
+    app = create_app(settings=settings)
+    client = TestClient(app)
+    assert (
+        client.post(
+            "/api/auth/register",
+            json={
+                "name": "Final Lock Student",
+                "email": "finallock@school.edu",
+                "password": "StudentPass1!",
+                "role": "student",
+            },
+        ).status_code
+        == 201
+    )
+    aid = client.post(
+        "/api/attempts",
+        json={
+            "mode": "private",
+            "problemText": "x^2 - 5x + 6 = 0",
+            "equations": ["x^2 - 5x + 6 = 0"],
+        },
+    ).json()["id"]
+    assert (
+        client.post(
+            f"/api/attempts/{aid}/confirm",
+            json={
+                "problemText": "x^2 - 5x + 6 = 0",
+                "equations": ["x^2 - 5x + 6 = 0"],
+                "lines": ["(x - 2)(x - 3) = 0", "x = 2"],
+            },
+        ).status_code
+        == 200
+    )
+
+    # Transition from non-final valid working to first Check final answer counts 1 attempt
+    step_check = client.post(
+        f"/api/attempts/{aid}/check",
+        json={
+            "request_id": "fin-step-1",
+            "lines": ["(x - 2)(x - 3) = 0", "x = 2"],
+            "language": "en",
+            "isFinal": False,
+        },
+    )
+    assert step_check.status_code == 200
+    assert step_check.json()["status"] == "correct"
+    assert step_check.json()["attemptCount"] == 1
+
+    f1 = client.post(
+        f"/api/attempts/{aid}/check",
+        json={
+            "request_id": "fin-final-1",
+            "lines": ["(x - 2)(x - 3) = 0", "x = 2"],
+            "language": "en",
+            "isFinal": True,
+        },
+    )
+    assert f1.status_code == 200
+    assert f1.json()["status"] == "incomplete"
+    assert f1.json()["attemptCount"] == 2
+    assert f1.json()["hintProgress"] == 1
+
+    # Repeated Check final answer clicks with distinct request_ids must NOT increment further
+    for idx in (2, 3, 4):
+        f_rep = client.post(
+            f"/api/attempts/{aid}/check",
+            json={
+                "request_id": f"fin-final-{idx}",
+                "lines": ["(x - 2)(x - 3) = 0", "x = 2"],
+                "language": "en",
+                "isFinal": True,
+            },
+        )
+        assert f_rep.status_code == 200
+        assert f_rep.json()["attemptCount"] == 2
+        assert f_rep.json()["hintProgress"] == 1
+        assert f_rep.json()["answerLocked"] is True
+
+    rev = client.post(f"/api/attempts/{aid}/reveal")
+    assert rev.status_code == 200
+    assert rev.json()["answerLocked"] is True
+    assert rev.json()["finalAnswer"] is None
