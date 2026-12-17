@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { useLocale } from '../../i18n/locale'
-import type { Account } from '../../services/api/session'
+import type { Account, Language } from '../../services/api/session'
 import { study } from '../../services/api/study'
 import { classroomApi } from '../../services/api/classroom'
 import { BrandLogo } from './BrandLogo'
@@ -40,6 +40,7 @@ export function Shell({
   title,
   signingOut,
   onSignOut,
+  onLanguageChange,
   layout = 'default',
   children,
 }: {
@@ -47,6 +48,7 @@ export function Shell({
   title: string
   signingOut: boolean
   onSignOut: () => void
+  onLanguageChange?: ((next: Language) => void) | undefined
   layout?: 'default' | 'conversation'
   children: ReactNode
 }) {
@@ -356,7 +358,7 @@ export function Shell({
             </span>
           </div>
           <div className="topbar-right">
-            <Tools />
+            <Tools onLanguageChange={onLanguageChange} />
             <NavLink
               className="avatar"
               to="/profile"

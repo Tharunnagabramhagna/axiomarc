@@ -240,6 +240,16 @@ function WorkspaceShell() {
       title={titles[path] ?? 'AxiomArc'}
       signingOut={exit.isPending}
       onSignOut={() => exit.mutate()}
+      onLanguageChange={(next) => {
+        cache.setQueryData(['session'], (prev: Account | null | undefined) =>
+          prev ? { ...prev, language: next } : prev,
+        )
+        void setLanguage(next)
+          .then((updated) => cache.setQueryData(['session'], updated))
+          .catch(() => {
+            /* keep client choice if network fails */
+          })
+      }}
       layout={tutorRoute ? 'conversation' : 'default'}
     >
       {path === '/profile' ? (
@@ -280,11 +290,19 @@ function Preferences({
   accept: (account: Account) => void
 }) {
   const { t, lang, choose } = useLocale()
-  const [language, select] = useState<Language>(account.language ?? lang)
+  const [draft, setDraft] = useState<{
+    base: Language | null
+    value: Language
+  }>()
+  const language: Language =
+    draft && draft.base === account.language
+      ? draft.value
+      : (account.language ?? lang)
   const save = useMutation({
     mutationFn: setLanguage,
     onSuccess: (data) => {
-      choose(language)
+      setDraft(undefined)
+      choose(data.language ?? language)
       accept(data)
     },
   })
@@ -307,7 +325,7 @@ function Preferences({
                 checked={language === l}
                 onChange={() => {
                   save.reset()
-                  select(l)
+                  setDraft({ base: account.language, value: l })
                 }}
               />
               {l === 'en' ? 'English' : 'हिन्दी'}

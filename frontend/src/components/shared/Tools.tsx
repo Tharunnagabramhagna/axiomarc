@@ -1,6 +1,7 @@
 import { Globe2, Moon, Sun, ChevronDown } from 'lucide-react'
 import { Link } from 'react-router'
 import { useLocale } from '../../i18n/locale'
+import type { Language } from '../../services/api/session'
 import { BrandLogo } from './BrandLogo'
 
 export function HomeLogo() {
@@ -11,7 +12,11 @@ export function HomeLogo() {
     </Link>
   )
 }
-export function Tools() {
+export function Tools({
+  onLanguageChange,
+}: {
+  onLanguageChange?: ((next: Language) => void) | undefined
+} = {}) {
   const { t, lang, choose, dark, toggle } = useLocale()
   return (
     <div className="tools row">
@@ -22,7 +27,11 @@ export function Tools() {
         <select
           aria-label={t('Language', 'भाषा')}
           value={lang}
-          onChange={(e) => choose(e.target.value === 'hi' ? 'hi' : 'en')}
+          onChange={(e) => {
+            const next: Language = e.target.value === 'hi' ? 'hi' : 'en'
+            choose(next)
+            onLanguageChange?.(next)
+          }}
         >
           <option value="en">English</option>
           <option value="hi">हिन्दी</option>
