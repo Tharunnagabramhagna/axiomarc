@@ -8,7 +8,11 @@ from sqlalchemy.orm import Session
 
 from backend.core.config import Settings
 from backend.core.errors import AppError
-from backend.core.rate_limit import client_ip_from_request, enforce_rate_limit
+from backend.core.rate_limit import (
+    client_ip_from_request,
+    enforce_rate_limit,
+    get_rate_limiter,
+)
 from backend.core.security import (
     generate_session_token,
     hash_password,
@@ -71,11 +75,19 @@ def _clear_session_cookie(response: Response, settings: Settings) -> None:
 )
 def register(
     payload: RegisterRequest,
+    request: Request,
     response: Response,
     settings: Settings = Depends(get_app_settings),
     db: Session = Depends(get_db_session),
 ) -> AccountResponse:
     """Create a new account and start an HttpOnly authenticated session."""
+    client_ip = client_ip_from_request(request)
+    enforce_rate_limit(
+        settings=settings,
+        key=f"register_ip:{client_ip}",
+        limit=settings.rate_limit_register_per_min,
+        message="Too many account registrations from this network. Please wait a minute and try again.",
+    )
     if (
         payload.role == "teacher"
         and settings.teacher_invite_code is not None
@@ -137,28 +149,54 @@ def login(
 ) -> AccountResponse:
     """Authenticate credentials and issue an HttpOnly session cookie."""
     client_ip = client_ip_from_request(request)
-    fail_key = f"login_fail:{payload.email.strip().lower()}:{client_ip}"
-    enforce_rate_limit(
-        settings=settings,
-        key=fail_key,
-        limit=settings.rate_limit_auth_fail_per_min,
-        message="Too many failed sign-in attempts for this account. Wait a minute and try again.",
-        record_hit=False,
+    normalized_email = payload.email.strip().lower()
+    per_pair_limit = settings.rate_limit_auth_fail_per_min
+    guards: tuple[tuple[str, int], ...] = (
+        (f"login_fail:{normalized_email}:{client_ip}", per_pair_limit),
+        (f"login_fail_acct:{normalized_email}", max(per_pair_limit * 3, 30)),
+        (f"login_fail_ip:{client_ip}", 120),
     )
-    user = get_user_by_email(db, payload.email)
-    if user is None or not verify_password(payload.password, user.password_hash):
-        enforce_rate_limit(
-            settings=settings,
-            key=fail_key,
-            limit=settings.rate_limit_auth_fail_per_min,
-            message="Too many failed sign-in attempts for this account. Wait a minute and try again.",
-            record_hit=True,
-        )
+    limiter = get_rate_limiter()
+    reserved = False
+    if settings.rate_limit_enabled and per_pair_limit > 0:
+        allowed, retry_after = limiter.acquire_in_flight(guards)
+        if not allowed:
+            raise AppError(
+                code="RATE_LIMITED",
+                message="Too many failed sign-in attempts for this account. Wait a minute and try again.",
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                headers={"Retry-After": str(retry_after)},
+            )
+        reserved = True
+
+    verified_user = None
+    auth_rejected = False
+    try:
+        user = get_user_by_email(db, payload.email)
+        if user is not None and verify_password(payload.password, user.password_hash):
+            verified_user = user
+        else:
+            auth_rejected = True
+    finally:
+        if reserved:
+            rel_ok, retry_after = limiter.release_in_flight(
+                guards, record_failure=auth_rejected
+            )
+            if auth_rejected and not rel_ok:
+                raise AppError(
+                    code="RATE_LIMITED",
+                    message="Too many failed sign-in attempts for this account. Wait a minute and try again.",
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    headers={"Retry-After": str(retry_after)},
+                )
+
+    if verified_user is None:
         raise AppError(
             code="INVALID_CREDENTIALS",
             message="Incorrect email or password.",
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
+    user = verified_user
 
     old_token = request.cookies.get(settings.session_cookie_name)
     if old_token:

@@ -240,6 +240,25 @@ def _is_line_solved(parsed: ParsedLine) -> bool:
     return False
 
 
+def _domain_roots_from_complex(
+    c_set: sp.Set, f: sp.Expr, var: sp.Symbol, domain: sp.Set
+) -> sp.Set:
+    """Derive domain root set from complex root set without re-running solveset when trivial."""
+    if domain == sp.S.Complexes:
+        return c_set
+    if domain == sp.S.Reals and isinstance(c_set, sp.FiniteSet):
+        real_elems: list[sp.Expr] = []
+        for elem in c_set:
+            if elem.is_real is True:
+                real_elems.append(elem)
+            elif elem.is_real is False:
+                continue
+            else:
+                return sp.solveset(f, var, domain)
+        return sp.FiniteSet(*real_elems)
+    return sp.solveset(f, var, domain)
+
+
 def _line_root_sets(
     parsed: ParsedLine,
     var: sp.Symbol | None,
@@ -272,7 +291,7 @@ def _line_root_sets(
             )
         try:
             c_set = sp.solveset(f, var, sp.S.Complexes)
-            d_set = sp.solveset(f, var, domain)
+            d_set = _domain_roots_from_complex(c_set, f, var, domain)
             return (c_set, d_set)
         except Exception:
             return (None, None)
@@ -285,8 +304,9 @@ def _line_root_sets(
         try:
             for eq in parsed.equations:
                 f = sp.expand(eq.lhs - eq.rhs)
-                c_sets.append(sp.solveset(f, var, sp.S.Complexes))
-                d_sets.append(sp.solveset(f, var, domain))
+                eq_c = sp.solveset(f, var, sp.S.Complexes)
+                c_sets.append(eq_c)
+                d_sets.append(_domain_roots_from_complex(eq_c, f, var, domain))
             return (sp.Union(*c_sets), sp.Union(*d_sets))
         except Exception:
             return (None, None)
@@ -1021,7 +1041,7 @@ def verify_steps(
         )
 
     # Case 2: Non-empty solution set
-    _, last_r = _line_root_sets(last_line, primary_var, sympy_domain)
+    _, last_r = cached_prev_roots
     effective_solved = solved_branches_r if branch_mode else (last_r if _is_line_solved(last_line) else sp.EmptySet)
     multiplicity_ok = True
     if want_multiplicity and isinstance(orig_anchor, ParsedEquation) and primary_var is not None:

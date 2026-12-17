@@ -287,6 +287,38 @@ def list_classes_and_assignments(
     )
 
 
+def _is_unique_join_code_violation(exc: IntegrityError) -> bool:
+    """Return True only when an IntegrityError stems from a classes.join_code uniqueness collision."""
+    orig = getattr(exc, "orig", None)
+    pgcode = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+    diag = getattr(orig, "diag", None)
+    constraint = getattr(diag, "constraint_name", None) if diag is not None else None
+    if pgcode == "23505":
+        if constraint and "join_code" not in constraint.lower():
+            return False
+        if constraint and "join_code" in constraint.lower():
+            return True
+    msg = str(orig or exc).lower()
+    if "uq_classes_teacher_request" in msg or "teacher_id" in msg and "request_id" in msg:
+        return False
+    return "join_code" in msg or (
+        pgcode == "23505" and "unique" in msg
+    )
+
+
+def _is_teacher_request_conflict(exc: IntegrityError) -> bool:
+    """Return True when IntegrityError stems from uq_classes_teacher_request."""
+    orig = getattr(exc, "orig", None)
+    diag = getattr(orig, "diag", None)
+    constraint = getattr(diag, "constraint_name", None) if diag is not None else None
+    if constraint and "uq_classes_teacher_request" in constraint.lower():
+        return True
+    msg = str(orig or exc).lower()
+    return "uq_classes_teacher_request" in msg or (
+        "classes.teacher_id" in msg and "classes.request_id" in msg
+    )
+
+
 @router.post("/classes", response_model=ClassroomItem, status_code=status.HTTP_201_CREATED)
 def create_classroom(
     payload: CreateClassRequest,
@@ -340,7 +372,7 @@ def create_classroom(
         except IntegrityError as exc:
             db.rollback()
             last_exc = exc
-            if payload.requestId is not None:
+            if payload.requestId is not None and _is_teacher_request_conflict(exc):
                 existing_req = db.scalar(
                     select(Class).where(
                         Class.teacher_id == teacher_id,
@@ -349,6 +381,8 @@ def create_classroom(
                 )
                 if existing_req is not None:
                     return _check_idempotent_class_match(existing_req, payload, db)
+            if not _is_unique_join_code_violation(exc):
+                raise
             logger.warning(
                 "event=class_code_collision attempt=%s/%s teacher_id=%s",
                 attempt,
@@ -499,8 +533,10 @@ def regenerate_class_code(
             return _classroom_to_item(
                 classroom, student_count=enrolled, include_code=True
             )
-        except IntegrityError:
+        except IntegrityError as exc:
             db.rollback()
+            if not _is_unique_join_code_violation(exc):
+                raise
             logger.warning(
                 "event=class_code_collision action=regenerate attempt=%s/%s",
                 attempt,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
 import math
 import threading
 import time
@@ -17,11 +17,12 @@ _MAX_BUCKETS = 50_000
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe in-process sliding window limiter (per-process; use Redis/Cloud Armor at edge)."""
+    """Thread-safe LRU-bounded in-process sliding window limiter (per-process; use Redis/Cloud Armor at edge)."""
 
     def __init__(self, max_buckets: int = _MAX_BUCKETS) -> None:
         self._lock = threading.Lock()
-        self._buckets: dict[str, deque[float]] = {}
+        self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
+        self._in_flight: dict[str, int] = {}
         self._max_buckets = max_buckets
 
     def _prune(self, bucket: deque[float], cutoff: float) -> None:
@@ -34,13 +35,19 @@ class SlidingWindowRateLimiter:
         stale_keys = [
             key
             for key, dq in self._buckets.items()
-            if not dq or dq[-1] <= cutoff
+            if (not dq or dq[-1] <= cutoff) and self._in_flight.get(key, 0) == 0
         ]
         for key in stale_keys:
             del self._buckets[key]
         while len(self._buckets) >= self._max_buckets:
-            oldest_key = next(iter(self._buckets))
-            del self._buckets[oldest_key]
+            evicted = False
+            for candidate in list(self._buckets.keys()):
+                if self._in_flight.get(candidate, 0) == 0:
+                    del self._buckets[candidate]
+                    evicted = True
+                    break
+            if not evicted:
+                break
 
     def check_only(
         self,
@@ -54,13 +61,97 @@ class SlidingWindowRateLimiter:
         cutoff = now - window_seconds
         with self._lock:
             bucket = self._buckets.get(key)
+            pending = self._in_flight.get(key, 0)
             if not bucket:
+                if pending >= limit:
+                    return False, max(1, math.ceil(window_seconds))
                 return True, 0
+            self._buckets.move_to_end(key)
             self._prune(bucket, cutoff)
-            if len(bucket) < limit:
+            if len(bucket) + pending < limit:
                 return True, 0
-            retry_after = max(1, math.ceil(window_seconds - (now - bucket[0])))
+            retry_after = (
+                max(1, math.ceil(window_seconds - (now - bucket[0])))
+                if bucket
+                else max(1, math.ceil(window_seconds))
+            )
             return False, retry_after
+
+    def acquire_in_flight(
+        self,
+        guards: tuple[tuple[str, int], ...],
+        *,
+        window_seconds: float = _WINDOW_SECONDS,
+    ) -> tuple[bool, int]:
+        """Atomically check all keys against (len(bucket) + in_flight) < limit and reserve slots."""
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        with self._lock:
+            for key, limit in guards:
+                if limit <= 0:
+                    continue
+                bucket = self._buckets.get(key)
+                pending = self._in_flight.get(key, 0)
+                if bucket is not None:
+                    self._buckets.move_to_end(key)
+                    self._prune(bucket, cutoff)
+                    used = len(bucket) + pending
+                else:
+                    used = pending
+                if used >= limit:
+                    retry_after = (
+                        max(1, math.ceil(window_seconds - (now - bucket[0])))
+                        if bucket
+                        else 1
+                    )
+                    return False, retry_after
+            for key, limit in guards:
+                if limit <= 0:
+                    continue
+                self._in_flight[key] = self._in_flight.get(key, 0) + 1
+            return True, 0
+
+    def release_in_flight(
+        self,
+        guards: tuple[tuple[str, int], ...],
+        *,
+        record_failure: bool,
+        window_seconds: float = _WINDOW_SECONDS,
+    ) -> tuple[bool, int]:
+        """Release reserved slots and optionally record failure hits atomically."""
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        with self._lock:
+            max_retry = 0
+            blocked = False
+            for key, limit in guards:
+                if limit <= 0:
+                    continue
+                cur = self._in_flight.get(key, 0)
+                if cur <= 1:
+                    self._in_flight.pop(key, None)
+                else:
+                    self._in_flight[key] = cur - 1
+
+                if not record_failure:
+                    continue
+                bucket = self._buckets.get(key)
+                if bucket is None:
+                    self._evict_if_full(cutoff)
+                    bucket = deque()
+                    self._buckets[key] = bucket
+                else:
+                    self._buckets.move_to_end(key)
+                    self._prune(bucket, cutoff)
+                if len(bucket) >= limit:
+                    blocked = True
+                    max_retry = max(
+                        max_retry,
+                        max(1, math.ceil(window_seconds - (now - bucket[0]))),
+                    )
+                else:
+                    bucket.append(now)
+            return (not blocked), max_retry
 
     def record_and_check(
         self,
@@ -79,6 +170,7 @@ class SlidingWindowRateLimiter:
                 bucket = deque()
                 self._buckets[key] = bucket
             else:
+                self._buckets.move_to_end(key)
                 self._prune(bucket, cutoff)
             if len(bucket) >= limit:
                 retry_after = max(1, math.ceil(window_seconds - (now - bucket[0])))
@@ -86,10 +178,16 @@ class SlidingWindowRateLimiter:
             bucket.append(now)
             return True, 0
 
+    def bucket_count(self) -> int:
+        """Return current number of tracked buckets (for observability/tests)."""
+        with self._lock:
+            return len(self._buckets)
+
     def reset(self) -> None:
-        """Clear all tracked rate-limit buckets (for isolated tests)."""
+        """Clear all tracked rate-limit buckets and in-flight slots."""
         with self._lock:
             self._buckets.clear()
+            self._in_flight.clear()
 
 
 _GLOBAL_LIMITER = SlidingWindowRateLimiter()

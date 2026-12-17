@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     # Per-process sliding-window rate limits (production multi-instance deploys enforce via Cloud Armor / Redis)
     rate_limit_enabled: bool = True
     rate_limit_auth_fail_per_min: int = 10
+    rate_limit_register_per_min: int = 60
     rate_limit_join_fail_per_min: int = 12
     rate_limit_class_create_per_min: int = 30
     rate_limit_math_check_per_min: int = 120

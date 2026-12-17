@@ -11,7 +11,7 @@ import weakref
 from fastapi import status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, joinedload, sessionmaker
 
 from backend.core.errors import AppError
 from backend.services.attempt_repository import (
@@ -73,13 +73,27 @@ def _resolve_assignment(db: Session, assignment_ref: str) -> Assignment | None:
 
 
 def _resolve_attempt(
-    db: Session, attempt_ref: str, *, for_update: bool = False
+    db: Session,
+    attempt_ref: str,
+    *,
+    for_update: bool = False,
+    with_relations: bool = False,
 ) -> Attempt | None:
     cleaned = attempt_ref.strip()
     if not cleaned:
         return None
     use_lock = for_update and db.bind is not None and db.bind.dialect.name != "sqlite"
+    opts = (
+        (
+            joinedload(Attempt.assignment).joinedload(Assignment.classroom),
+            joinedload(Attempt.question),
+        )
+        if with_relations
+        else ()
+    )
     stmt = select(Attempt).where(Attempt.public_id == cleaned)
+    if opts:
+        stmt = stmt.options(*opts)
     if use_lock:
         stmt = stmt.with_for_update()
     row = db.scalar(stmt)
@@ -87,6 +101,8 @@ def _resolve_attempt(
         return row
     if cleaned.isdigit():
         pk_stmt = select(Attempt).where(Attempt.id == int(cleaned))
+        if opts:
+            pk_stmt = pk_stmt.options(*opts)
         if use_lock:
             pk_stmt = pk_stmt.with_for_update()
         return db.scalar(pk_stmt)
@@ -376,10 +392,27 @@ class DatabaseAttemptRepository:
 
     async def get_attempt(self, attempt_id: str) -> AttemptRecord | None:
         with self._session_factory() as db:
-            row = _resolve_attempt(db, attempt_id)
+            row = _resolve_attempt(db, attempt_id, with_relations=True)
             if row is None:
                 return None
-            return _db_to_record(db, row)
+            assignments_by_id = (
+                {row.assignment.id: row.assignment} if row.assignment is not None else {}
+            )
+            classes_by_id = (
+                {row.assignment.classroom.id: row.assignment.classroom}
+                if row.assignment is not None and row.assignment.classroom is not None
+                else {}
+            )
+            questions_by_id = (
+                {row.question.id: row.question} if row.question is not None else {}
+            )
+            return _db_to_record(
+                db,
+                row,
+                assignments_by_id=assignments_by_id,
+                classes_by_id=classes_by_id,
+                questions_by_id=questions_by_id,
+            )
 
     async def save_attempt(self, record: AttemptRecord) -> AttemptRecord:
         async with self._lock_for(record.id):
@@ -577,37 +610,36 @@ class DatabaseAttemptRepository:
                     lines_to_store = list(
                         checked_lines if checked_lines is not None else record.confirmed_lines
                     )
-                    row_record = _db_to_record(db, row)
-                    row_record.confirmed_lines = lines_to_store
-                    row_record.language = record.language
-                    row_record.updated_at = record.updated_at
-                    if row_record.status == "draft":
-                        row_record.status = "in_progress"
-
+                    last_checked = _json_loads(row.last_checked_lines_json)
                     if status_val is not None:
                         is_dup_lines = is_duplicate_check(
                             lines_to_store,
-                            row_record.last_checked_lines,
+                            last_checked,
                             is_final=is_final,
                             status_val=status_val,
                         )
                         if not is_dup_lines and status_val != "unverified":
-                            row_record.attempt_count += 1
+                            row.attempt_count += 1
                             if status_val in ("incorrect", "incomplete"):
-                                row_record.hint_progress = min(
-                                    row_record.hint_progress + 1, hint_ladder_length
+                                row.hint_progress = min(
+                                    row.hint_progress + 1, hint_ladder_length
                                 )
-                            row_record.last_checked_lines = encode_last_checked_lines(
-                                lines_to_store,
-                                is_final=is_final,
-                                status_val=status_val,
+                            row.last_checked_lines_json = _json_dumps(
+                                encode_last_checked_lines(
+                                    lines_to_store,
+                                    is_final=is_final,
+                                    status_val=status_val,
+                                )
                             )
                     else:
-                        row_record.attempt_count = record.attempt_count
-                        row_record.hint_progress = record.hint_progress
-                        row_record.last_checked_lines = list(record.last_checked_lines)
+                        row.attempt_count = record.attempt_count
+                        row.hint_progress = record.hint_progress
+                        row.last_checked_lines_json = _json_dumps(list(record.last_checked_lines))
 
-                    _apply_record_to_row(row, row_record)
+                    row.confirmed_lines_json = _json_dumps(lines_to_store)
+                    row.confirmed_working = "\n".join(lines_to_store)
+                    row.language = record.language
+                    row.updated_at = utc_now()
 
                     committed_response = dict(response_data)
                     committed_response["attemptCount"] = row.attempt_count
