@@ -9,7 +9,8 @@ from backend.services.attempt_repository import (
     AttemptMode,
     AttemptRecord,
     StoredIdempotentCheck,
-    effective_line_signature,
+    encode_last_checked_lines,
+    is_duplicate_check,
 )
 
 
@@ -118,15 +119,21 @@ class InMemoryAttemptRepository:
                 fresh.status = "in_progress"
 
             if status_val is not None:
-                is_dup_lines = (
-                    effective_line_signature(lines_to_store)
-                    == effective_line_signature(fresh.last_checked_lines)
-                ) and not (is_final and status_val == "incomplete")
+                is_dup_lines = is_duplicate_check(
+                    lines_to_store,
+                    fresh.last_checked_lines,
+                    is_final=is_final,
+                    status_val=status_val,
+                )
                 if not is_dup_lines and status_val != "unverified":
                     fresh.attempt_count += 1
                     if status_val in ("incorrect", "incomplete"):
                         fresh.hint_progress = min(fresh.hint_progress + 1, hint_ladder_length)
-                    fresh.last_checked_lines = list(lines_to_store)
+                    fresh.last_checked_lines = encode_last_checked_lines(
+                        lines_to_store,
+                        is_final=is_final,
+                        status_val=status_val,
+                    )
             else:
                 fresh.attempt_count = record.attempt_count
                 fresh.hint_progress = record.hint_progress

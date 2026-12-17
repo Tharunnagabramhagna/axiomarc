@@ -18,7 +18,8 @@ from backend.services.attempt_repository import (
     AttemptMode,
     AttemptRecord,
     StoredIdempotentCheck,
-    effective_line_signature,
+    encode_last_checked_lines,
+    is_duplicate_check,
 )
 from database.models import (
     Assignment,
@@ -485,17 +486,23 @@ class DatabaseAttemptRepository:
                         row_record.status = "in_progress"
 
                     if status_val is not None:
-                        is_dup_lines = (
-                            effective_line_signature(lines_to_store)
-                            == effective_line_signature(row_record.last_checked_lines)
-                        ) and not (is_final and status_val == "incomplete")
+                        is_dup_lines = is_duplicate_check(
+                            lines_to_store,
+                            row_record.last_checked_lines,
+                            is_final=is_final,
+                            status_val=status_val,
+                        )
                         if not is_dup_lines and status_val != "unverified":
                             row_record.attempt_count += 1
                             if status_val in ("incorrect", "incomplete"):
                                 row_record.hint_progress = min(
                                     row_record.hint_progress + 1, hint_ladder_length
                                 )
-                            row_record.last_checked_lines = list(lines_to_store)
+                            row_record.last_checked_lines = encode_last_checked_lines(
+                                lines_to_store,
+                                is_final=is_final,
+                                status_val=status_val,
+                            )
                     else:
                         row_record.attempt_count = record.attempt_count
                         row_record.hint_progress = record.hint_progress

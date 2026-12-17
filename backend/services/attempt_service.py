@@ -25,7 +25,8 @@ from backend.services.attempt_repository import (
     AttemptRecord,
     AttemptRepository,
     InsightsRepository,
-    effective_line_signature,
+    encode_last_checked_lines,
+    is_duplicate_check,
 )
 from backend.services.hint_ladder import (
     HINT_LADDER_LENGTH,
@@ -260,8 +261,6 @@ class AttemptService:
                     status_code=status.HTTP_409_CONFLICT,
                 )
 
-        effective_new = effective_line_signature(payload.lines)
-        effective_prev = effective_line_signature(record.last_checked_lines)
         result = await asyncio.to_thread(
             verify_steps,
             payload.lines,
@@ -270,8 +269,11 @@ class AttemptService:
             problem_equations=record.confirmed_equations,
             is_final=payload.isFinal,
         )
-        is_duplicate = (effective_new == effective_prev) and not (
-            payload.isFinal and result.status == "incomplete"
+        is_duplicate = is_duplicate_check(
+            payload.lines,
+            record.last_checked_lines,
+            is_final=payload.isFinal,
+            status_val=result.status,
         )
 
         record.confirmed_lines = list(payload.lines)
@@ -280,7 +282,11 @@ class AttemptService:
             record.attempt_count += 1
             if result.status in ("incorrect", "incomplete"):
                 record.hint_progress = min(record.hint_progress + 1, HINT_LADDER_LENGTH)
-            record.last_checked_lines = list(payload.lines)
+            record.last_checked_lines = encode_last_checked_lines(
+                payload.lines,
+                is_final=payload.isFinal,
+                status_val=result.status,
+            )
 
         if record.status == "draft":
             record.status = "in_progress"

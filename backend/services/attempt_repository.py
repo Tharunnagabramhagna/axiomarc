@@ -52,6 +52,9 @@ class StoredIdempotentCheck:
     response_data: dict[str, object]
 
 
+_FINAL_INCOMPLETE_MARKER = "__STATE__:final_incomplete"
+
+
 def effective_line_signature(lines: list[str]) -> list[str]:
     """Collapse consecutive repeated conclusions so boxed repeats don't count as new attempts."""
     signature: list[str] = []
@@ -61,6 +64,37 @@ def effective_line_signature(lines: list[str]) -> list[str]:
             continue
         signature.append(norm)
     return signature
+
+
+def is_duplicate_check(
+    lines: list[str],
+    last_checked_lines: list[str],
+    *,
+    is_final: bool,
+    status_val: str,
+) -> bool:
+    """Return True when identical working was already checked under the same final/non-final state."""
+    prev_final_incomplete = (
+        bool(last_checked_lines) and last_checked_lines[0] == _FINAL_INCOMPLETE_MARKER
+    )
+    prev_lines = last_checked_lines[1:] if prev_final_incomplete else last_checked_lines
+    if effective_line_signature(lines) != effective_line_signature(prev_lines):
+        return False
+    if is_final and status_val == "incomplete":
+        return prev_final_incomplete
+    return True
+
+
+def encode_last_checked_lines(
+    lines: list[str],
+    *,
+    is_final: bool,
+    status_val: str,
+) -> list[str]:
+    """Encode state marker so repeated Check-final-answer clicks on identical incomplete work dedupe."""
+    if is_final and status_val == "incomplete":
+        return [_FINAL_INCOMPLETE_MARKER, *lines]
+    return list(lines)
 
 
 class AttemptRepository(Protocol):
