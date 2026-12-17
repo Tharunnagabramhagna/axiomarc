@@ -1,13 +1,17 @@
 """FastAPI application factory and router wiring for AxiomArc."""
 
+from http.cookies import SimpleCookie
+import json
 import logging
 from pathlib import Path
 import time
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from backend.core.config import Settings, get_settings
 from backend.core.errors import register_exception_handlers
@@ -17,6 +21,219 @@ from backend.routers import attempts, auth, classes, health, history, insights, 
 
 _MAX_EXTRACT_CONTENT_LENGTH = 11 * 1024 * 1024  # 10 MB image + multipart overhead
 _UNSAFE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_FORM_SIMPLE_TYPES = ("application/x-www-form-urlencoded", "text/plain")
+
+
+class _PayloadTooLargeError(Exception):
+    """Internal signal raised when streamed ASGI request bytes exceed upload cap."""
+
+
+def _normalize_origin(raw: str) -> str | None:
+    """Parse canonical scheme://host[:port] origin; reject null, wildcards, paths, userinfo."""
+    cleaned = raw.strip()
+    if not cleaned or cleaned.lower() == "null" or cleaned == "*":
+        return None
+    try:
+        parts = urlsplit(cleaned)
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        return None
+    if "@" in parts.netloc or parts.query or parts.fragment:
+        return None
+    if parts.path and parts.path != "/":
+        return None
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+
+
+def _extract_referer_origin(raw: str) -> str | None:
+    """Extract canonical scheme://host[:port] origin from a Referer URL."""
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    try:
+        parts = urlsplit(cleaned)
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc or "@" in parts.netloc:
+        return None
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+
+
+def _headers_dict(scope: Scope) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    for k, v in scope.get("headers", []):
+        key = k.decode("latin-1").lower()
+        val = v.decode("latin-1")
+        if key not in headers:
+            headers[key] = val
+    return headers
+
+
+def _has_cookie(cookie_header: str | None, name: str) -> bool:
+    if not cookie_header:
+        return False
+    parsed: SimpleCookie = SimpleCookie()
+    try:
+        parsed.load(cookie_header)
+    except Exception:
+        return f"{name}=" in cookie_header
+    return name in parsed
+
+
+async def _send_json_error(
+    send: Send,
+    status_code: int,
+    code: str,
+    message: str,
+) -> None:
+    body = json.dumps(
+        {"error": {"code": code, "message": message, "details": []}}
+    ).encode("utf-8")
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status_code,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (b"cache-control", b"no-store"),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+class _CsrfOriginMiddleware:
+    """Canonical Origin/Referer/Fetch-Metadata CSRF guard without trusting Host/X-Forwarded-Host."""
+
+    def __init__(self, app: ASGIApp, *, settings: Settings) -> None:
+        self.app = app
+        self.settings = settings
+        origins = {
+            norm
+            for origin in settings.cors_origins
+            if (norm := _normalize_origin(origin)) is not None
+        }
+        if settings.app_env == "test":
+            origins.add("http://testserver")
+        self.allowed_origins = frozenset(origins)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] != "http"
+            or scope.get("method") not in _UNSAFE_HTTP_METHODS
+            or not scope.get("path", "").startswith("/api")
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        headers = _headers_dict(scope)
+        sec_fetch_site = (headers.get("sec-fetch-site") or "").strip().lower()
+        if sec_fetch_site == "cross-site":
+            await _send_json_error(
+                send, 403, "CSRF_ORIGIN_MISMATCH", "Cross-site state-changing request rejected."
+            )
+            return
+
+        raw_origin = headers.get("origin")
+        raw_referer = headers.get("referer")
+
+        if raw_origin is not None:
+            norm_origin = _normalize_origin(raw_origin)
+            if norm_origin is None or norm_origin not in self.allowed_origins:
+                await _send_json_error(
+                    send,
+                    403,
+                    "CSRF_ORIGIN_MISMATCH",
+                    "Cross-site state-changing request rejected.",
+                )
+                return
+        elif raw_referer is not None:
+            ref_origin = _extract_referer_origin(raw_referer)
+            if ref_origin is None or ref_origin not in self.allowed_origins:
+                await _send_json_error(
+                    send,
+                    403,
+                    "CSRF_ORIGIN_MISMATCH",
+                    "Cross-site state-changing request rejected.",
+                )
+                return
+        else:
+            content_type = (headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+            has_session = _has_cookie(headers.get("cookie"), self.settings.session_cookie_name)
+            if (
+                (sec_fetch_site and sec_fetch_site != "same-origin")
+                or content_type in _FORM_SIMPLE_TYPES
+                or (self.settings.app_env == "production" and has_session)
+            ):
+                await _send_json_error(
+                    send,
+                    403,
+                    "CSRF_ORIGIN_MISMATCH",
+                    "Missing origin verification for state-changing request.",
+                )
+                return
+
+        await self.app(scope, receive, send)
+
+
+class _StreamingUploadLimitMiddleware:
+    """Enforce bounded request bytes on POST /api/tutor/extract before multipart spooling."""
+
+    def __init__(self, app: ASGIApp, *, max_bytes: int = _MAX_EXTRACT_CONTENT_LENGTH) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] != "http"
+            or scope.get("method") != "POST"
+            or scope.get("path") != "/api/tutor/extract"
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        headers = _headers_dict(scope)
+        raw_len = headers.get("content-length")
+        if raw_len is not None:
+            if not raw_len.isdigit() or int(raw_len) > self.max_bytes:
+                await _send_json_error(
+                    send,
+                    413,
+                    "FILE_TOO_LARGE",
+                    "Uploaded image exceeds the 10 MB limit.",
+                )
+                return
+
+        seen_bytes = 0
+        response_started = False
+
+        async def limited_receive() -> Message:
+            nonlocal seen_bytes
+            message = await receive()
+            if message["type"] == "http.request":
+                seen_bytes += len(message.get("body", b""))
+                if seen_bytes > self.max_bytes:
+                    raise _PayloadTooLargeError()
+            return message
+
+        async def tracked_send(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except _PayloadTooLargeError:
+            if not response_started:
+                await _send_json_error(
+                    send,
+                    413,
+                    "FILE_TOO_LARGE",
+                    "Uploaded image exceeds the 10 MB limit.",
+                )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -42,6 +259,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.state.settings = resolved_settings
 
+    # Inner -> Outer order: _StreamingUploadLimitMiddleware -> _CsrfOriginMiddleware -> CORSMiddleware
+    application.add_middleware(_StreamingUploadLimitMiddleware)
+    application.add_middleware(_CsrfOriginMiddleware, settings=resolved_settings)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_origins,
@@ -53,48 +273,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.middleware("http")
     async def log_requests(request: Request, call_next):
         start = time.perf_counter()
-        if (
-            request.method == "POST"
-            and request.url.path == "/api/tutor/extract"
-        ):
-            raw_len = request.headers.get("content-length")
-            if raw_len and raw_len.isdigit() and int(raw_len) > _MAX_EXTRACT_CONTENT_LENGTH:
-                return JSONResponse(
-                    status_code=413,
-                    content={
-                        "error": {
-                            "code": "FILE_TOO_LARGE",
-                            "message": "Uploaded image exceeds the 10 MB limit.",
-                            "details": [],
-                        }
-                    },
-                )
-
-        if (
-            request.method in _UNSAFE_HTTP_METHODS
-            and resolved_settings.session_cookie_name in request.cookies
-        ):
-            origin = request.headers.get("origin")
-            if origin:
-                normalized_origin = origin.rstrip("/")
-                allowed_origins = {o.rstrip("/") for o in resolved_settings.cors_origins}
-                allowed_origins.add(f"{request.url.scheme}://{request.url.netloc}".rstrip("/"))
-                fwd_host = request.headers.get("x-forwarded-host")
-                if fwd_host:
-                    fwd_proto = request.headers.get("x-forwarded-proto") or request.url.scheme
-                    allowed_origins.add(f"{fwd_proto}://{fwd_host.split(',')[0].strip()}".rstrip("/"))
-                if normalized_origin not in allowed_origins:
-                    return JSONResponse(
-                        status_code=403,
-                        content={
-                            "error": {
-                                "code": "CSRF_ORIGIN_MISMATCH",
-                                "message": "Cross-site state-changing request rejected.",
-                                "details": [],
-                            }
-                        },
-                    )
-
         response = await call_next(request)
         if request.url.path.startswith("/api"):
             response.headers.setdefault("Cache-Control", "no-store")
