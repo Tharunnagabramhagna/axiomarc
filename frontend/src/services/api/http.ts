@@ -1,24 +1,64 @@
 import type { ZodType } from 'zod'
 
+export type ApiErrorCode =
+  | 'offline'
+  | 'timeout'
+  | 'invalid'
+  | 'expired'
+  | 'denied'
+  | 'role_forbidden'
+  | 'answer_locked'
+  | 'already_enrolled'
+  | 'unavailable'
+  | 'credentials'
+  | 'unreadable'
+  | 'code'
+  | 'conflict'
+  | 'request_conflict'
+  | 'duplicate'
+  | 'failed'
+
 export class ApiError extends Error {
   constructor(
-    public code:
-      | 'offline'
-      | 'timeout'
-      | 'invalid'
-      | 'expired'
-      | 'denied'
-      | 'unavailable'
-      | 'credentials'
-      | 'unreadable'
-      | 'code'
-      | 'conflict'
-      | 'duplicate'
-      | 'failed',
+    public code: ApiErrorCode,
     public status = 0,
   ) {
     super(code)
   }
+}
+
+function mapErrorCode(
+  status: number,
+  path: string,
+  serverCode?: string,
+): ApiErrorCode {
+  if (serverCode === 'CLASS_CODE_NOT_FOUND') return 'code'
+  if (serverCode === 'ALREADY_ENROLLED') return 'already_enrolled'
+  if (serverCode === 'ROLE_FORBIDDEN') return 'role_forbidden'
+  if (serverCode === 'ANSWER_LOCKED') return 'answer_locked'
+  if (serverCode === 'REQUEST_ID_CONFLICT') return 'request_conflict'
+  if (serverCode === 'EMAIL_EXISTS') return 'duplicate'
+  if (serverCode === 'SESSION_EXPIRED' || serverCode === 'UNAUTHORIZED') {
+    return path.endsWith('/login') ? 'credentials' : 'expired'
+  }
+  if (serverCode === 'INVALID_CREDENTIALS') return 'credentials'
+  if (
+    serverCode === 'VERSION_CONFLICT' ||
+    serverCode === 'ATTEMPT_ALREADY_SUBMITTED'
+  ) {
+    return 'conflict'
+  }
+
+  const login = path.endsWith('/login')
+  if (status === 401) return login ? 'credentials' : 'expired'
+  if (status === 403)
+    return path.includes('/reveal') ? 'answer_locked' : 'denied'
+  if (status === 409)
+    return path.endsWith('/register') ? 'duplicate' : 'conflict'
+  if (status === 422 && path.endsWith('/extract')) return 'unreadable'
+  if (status === 404 && path.endsWith('/join')) return 'code'
+  if (status === 404 || status === 501) return 'unavailable'
+  return 'failed'
 }
 
 export const fixtureMode =
@@ -62,26 +102,22 @@ export async function request<T>(
     if (!response.ok) {
       const status = response.status
       const login = path.endsWith('/login')
+      let serverCode: string | undefined
+      try {
+        const body = (await response.json()) as {
+          error?: { code?: unknown }
+        }
+        if (body && typeof body.error?.code === 'string') {
+          serverCode = body.error.code
+        }
+      } catch {
+        /* ignore non-JSON error responses */
+      }
       if (status === 401 && !login)
         window.dispatchEvent(new Event('session-expired'))
-      const code =
-        status === 401
-          ? login
-            ? 'credentials'
-            : 'expired'
-          : status === 403
-            ? 'denied'
-            : status === 409
-              ? path.endsWith('/register')
-                ? 'duplicate'
-                : 'conflict'
-              : status === 422 && path.endsWith('/extract')
-                ? 'unreadable'
-                : status === 404 && path.endsWith('/join')
-                  ? 'code'
-                  : status === 404 || status === 501
-                    ? 'unavailable'
-                    : 'failed'
+      if (serverCode === 'ROLE_FORBIDDEN')
+        window.dispatchEvent(new Event('session-role-changed'))
+      const code = mapErrorCode(status, path, serverCode)
       throw new ApiError(code, status)
     }
     const parsed = schema.safeParse(

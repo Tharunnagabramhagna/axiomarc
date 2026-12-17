@@ -192,6 +192,12 @@ export default function TeacherOverview({ account }: { account: Account }) {
                           )}
                           {pubCount} {t('published', 'प्रकाशित')} · {draftCount}{' '}
                           {t('drafts', 'मसौदे')}
+                          {typeof r.studentCount === 'number' && (
+                            <>
+                              {' '}
+                              · {r.studentCount} {t('students', 'छात्र')}
+                            </>
+                          )}
                         </span>
                       </div>
                       <Link

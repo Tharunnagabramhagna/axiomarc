@@ -1,4 +1,4 @@
-import { lazy, useEffect, useState } from 'react'
+import { lazy, useEffect, useRef, useState } from 'react'
 import {
   QueryClient,
   QueryClientProvider,
@@ -59,12 +59,32 @@ function authRoute(pathname: string): { intent: AuthIntent; mode: AuthMode } {
   return { intent: 'general', mode: 'signin' }
 }
 
+const SESSION_SYNC_KEY = 'axiomarc.session_sync'
+
+function notifySessionChanged() {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('axiomarc-auth')
+      ch.postMessage({ type: 'session-changed', at: Date.now() })
+      ch.close()
+    }
+  } catch {
+    /* ignore BroadcastChannel errors */
+  }
+  try {
+    localStorage.setItem(SESSION_SYNC_KEY, String(Date.now()))
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 function WorkspaceShell() {
   const { t, choose } = useLocale()
   const cache = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
   const [expired, setExpired] = useState(false)
+  const lastIdentity = useRef<string | null>(null)
   const {
     data: user,
     isPending,
@@ -73,8 +93,19 @@ function WorkspaceShell() {
   } = useQuery({
     queryKey: ['session'],
     queryFn: ({ signal }) => session(signal),
-    staleTime: Infinity,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   })
+  useEffect(() => {
+    const nextIdentity = user ? `${user.role}:${user.name}` : null
+    if (
+      lastIdentity.current !== null &&
+      nextIdentity !== lastIdentity.current
+    ) {
+      cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' })
+    }
+    lastIdentity.current = nextIdentity
+  }, [user, cache])
   useEffect(() => {
     function expire() {
       if (cache.getQueryData(['session'])) {
@@ -83,8 +114,35 @@ function WorkspaceShell() {
         setExpired(true)
       }
     }
+    function syncSession() {
+      void cache.invalidateQueries({ queryKey: ['session'] })
+    }
+    function onStorage(e: StorageEvent) {
+      if (e.key === SESSION_SYNC_KEY) syncSession()
+    }
+    function onVisibility() {
+      if (document.visibilityState === 'visible') syncSession()
+    }
+    let ch: BroadcastChannel | null = null
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        ch = new BroadcastChannel('axiomarc-auth')
+        ch.onmessage = () => syncSession()
+      }
+    } catch {
+      /* ignore BroadcastChannel errors */
+    }
     window.addEventListener('session-expired', expire)
-    return () => window.removeEventListener('session-expired', expire)
+    window.addEventListener('session-role-changed', syncSession)
+    window.addEventListener('storage', onStorage)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      ch?.close()
+      window.removeEventListener('session-expired', expire)
+      window.removeEventListener('session-role-changed', syncSession)
+      window.removeEventListener('storage', onStorage)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [cache])
   useEffect(() => {
     if (user?.language) choose(user.language)
@@ -94,12 +152,15 @@ function WorkspaceShell() {
     onSuccess: () => {
       cache.setQueryData(['session'], null)
       cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' })
+      notifySessionChanged()
       navigate('/', { replace: true })
     },
   })
   function accept(account: Account) {
     setExpired(false)
+    cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' })
     cache.setQueryData(['session'], account)
+    notifySessionChanged()
   }
   if (isPending) return <Loading />
   if (!user) {

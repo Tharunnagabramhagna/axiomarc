@@ -9,6 +9,7 @@ class ClassroomItem(BaseModel):
     id: str
     name: str
     code: str | None = None
+    studentCount: int | None = None
 
 
 class AssignmentItem(BaseModel):

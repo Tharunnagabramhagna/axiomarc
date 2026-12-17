@@ -5,6 +5,7 @@ export const classroom = z.object({
   id: z.string(),
   name: z.string().trim().min(1),
   code: z.string().nullish(),
+  studentCount: z.number().int().nonnegative().nullish(),
 })
 export const assignment = z.object({
   id: z.string(),

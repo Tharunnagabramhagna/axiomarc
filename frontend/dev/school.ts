@@ -41,10 +41,33 @@ export function createSchool() {
         ),
       })
     }
-    if (!teacher && route === 'POST /join') {
+    if (route === 'POST /join') {
+      if (teacher) {
+        return send(403, {
+          error: {
+            code: 'ROLE_FORBIDDEN',
+            message: 'Only student accounts can join a class.',
+          },
+        })
+      }
       const { code } = z.object({ code: z.string() }).parse(input)
       const room = rooms.find((r) => r.code === code.toUpperCase().trim())
-      if (!room) return send(404)
+      if (!room) {
+        return send(404, {
+          error: {
+            code: 'CLASS_CODE_NOT_FOUND',
+            message: 'Class code not found.',
+          },
+        })
+      }
+      if (joined.has(room.id)) {
+        return send(409, {
+          error: {
+            code: 'ALREADY_ENROLLED',
+            message: 'You are already enrolled in this class.',
+          },
+        })
+      }
       joined.add(room.id)
       return send(200, room.id)
     }

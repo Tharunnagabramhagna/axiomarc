@@ -121,8 +121,20 @@ export function Failure({
       'सत्र समाप्त हो गया। फिर से साइन इन करें।',
     ),
     denied: t(
-      'Access denied. This action is locked.',
-      'अनुमति नहीं मिली। यह क्रिया बंद है।',
+      'Access denied. You do not have permission for this action.',
+      'अनुमति नहीं मिली। आपको इस कार्य की अनुमति नहीं है।',
+    ),
+    role_forbidden: t(
+      'This action is not allowed for your current session role. If you signed into another account in another tab, refresh or switch accounts.',
+      'आपके वर्तमान सत्र की भूमिका के लिए यह कार्य अनुमत नहीं है। यदि आपने किसी दूसरे टैब में अन्य खाते से साइन इन किया है, तो पृष्ठ रीफ़्रेश करें या खाता बदलें।',
+    ),
+    answer_locked: t(
+      'The final answer is still locked. Complete 3 genuine attempts or the 3-step hint ladder first.',
+      'अंतिम उत्तर अभी बंद है। पहले 3 वास्तविक प्रयास या 3-चरणीय संकेत श्रृंखला पूरी करें।',
+    ),
+    already_enrolled: t(
+      'You are already enrolled in this class.',
+      'आप पहले से ही इस कक्षा में जुड़े हुए हैं।',
     ),
     invalid: t(
       'Unexpected response. Please retry.',
@@ -143,6 +155,10 @@ export function Failure({
     conflict: t(
       'This item changed. Reopen it before saving again.',
       'यह काम बदल गया है। सहेजने से पहले फिर खोलें।',
+    ),
+    request_conflict: t(
+      'This check request ID conflicted with a different step payload. Please try checking again.',
+      'यह जाँच अनुरोध किसी भिन्न चरण डेटा से टकराया। कृपया फिर से जाँचें।',
     ),
     duplicate: t(
       'An account with this email already exists.',

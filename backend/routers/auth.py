@@ -59,6 +59,7 @@ def _clear_session_cookie(response: Response, settings: Settings) -> None:
         path="/",
         httponly=True,
         samesite="lax",
+        secure=settings.app_env == "production",
     )
 
 

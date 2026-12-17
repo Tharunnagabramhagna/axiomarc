@@ -51,6 +51,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def log_requests(request: Request, call_next):
         start = time.perf_counter()
         response = await call_next(request)
+        if request.url.path.startswith("/api"):
+            response.headers.setdefault("Cache-Control", "no-store")
         duration_ms = round((time.perf_counter() - start) * 1000, 2)
         request_logger.info(
             "%s %s -> %s (%.2fms)",

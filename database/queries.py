@@ -90,8 +90,11 @@ def create_class(
 
 
 def get_class_by_join_code(db: Session, join_code: str) -> Class | None:
-    """Return a class by its join code."""
-    statement = select(Class).where(Class.join_code == join_code)
+    """Return a class by its join code (trimmed and case-insensitive)."""
+    cleaned = join_code.strip().upper()
+    if not cleaned:
+        return None
+    statement = select(Class).where(func.upper(func.trim(Class.join_code)) == cleaned)
     return db.scalar(statement)
 
 

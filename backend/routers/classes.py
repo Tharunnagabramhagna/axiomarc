@@ -5,7 +5,7 @@ import string
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Path, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -104,11 +104,24 @@ async def list_classes_and_assignments(
                 .order_by(Class.id.asc())
             ).all()
         )
+        room_ids = [room.id for room in rooms]
+        student_counts: dict[int, int] = {}
+        if room_ids:
+            count_rows = db.execute(
+                select(
+                    Membership.class_id,
+                    func.count(func.distinct(Membership.student_id)),
+                )
+                .where(Membership.class_id.in_(room_ids))
+                .group_by(Membership.class_id)
+            ).all()
+            student_counts = {int(cid): int(cnt) for cid, cnt in count_rows}
         room_items = [
             ClassroomItem(
                 id=room.public_id or str(room.id),
                 name=room.name,
                 code=room.join_code,
+                studentCount=student_counts.get(room.id, 0),
             )
             for room in rooms
         ]
@@ -178,7 +191,7 @@ async def create_classroom(
     """Create a teacher-owned class with a unique join code."""
     if user.role != "teacher":
         raise AppError(
-            code="FORBIDDEN",
+            code="ROLE_FORBIDDEN",
             message="Only teachers can create classes.",
             status_code=status.HTTP_403_FORBIDDEN,
         )
@@ -195,6 +208,7 @@ async def create_classroom(
         id=classroom.public_id or str(classroom.id),
         name=classroom.name,
         code=classroom.join_code,
+        studentCount=0,
     )
 
 
@@ -207,15 +221,15 @@ async def join_classroom(
     """Enroll a student in a class using a join code (never grants teacher access)."""
     if user.role != "student":
         raise AppError(
-            code="FORBIDDEN",
-            message="Only students can join a class via join code.",
+            code="ROLE_FORBIDDEN",
+            message="Only student accounts can join a class. Your active session is currently a teacher account.",
             status_code=status.HTTP_403_FORBIDDEN,
         )
     classroom = get_class_by_join_code(db, payload.code)
     if classroom is None:
         raise AppError(
             code="CLASS_CODE_NOT_FOUND",
-            message="Class code not found.",
+            message="Class code not found. Check the code with your teacher.",
             status_code=status.HTTP_404_NOT_FOUND,
         )
 
@@ -226,11 +240,22 @@ async def join_classroom(
             Membership.student_id == student_id,
         )
     )
-    if existing is None:
-        try:
-            add_student_to_class(db, student_id=student_id, class_id=classroom.id)
-        except IntegrityError:
-            db.rollback()
+    if existing is not None:
+        raise AppError(
+            code="ALREADY_ENROLLED",
+            message="You are already enrolled in this class.",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+
+    try:
+        add_student_to_class(db, student_id=student_id, class_id=classroom.id)
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppError(
+            code="ALREADY_ENROLLED",
+            message="You are already enrolled in this class.",
+            status_code=status.HTTP_409_CONFLICT,
+        ) from exc
 
     return ClassroomItem(
         id=classroom.public_id or str(classroom.id),
@@ -248,7 +273,7 @@ async def save_assignment_draft(
     """Create or update a draft assignment owned by the authenticated teacher."""
     if user.role != "teacher":
         raise AppError(
-            code="FORBIDDEN",
+            code="ROLE_FORBIDDEN",
             message="Only teachers can manage assignments.",
             status_code=status.HTTP_403_FORBIDDEN,
         )
@@ -336,7 +361,7 @@ async def publish_assignment_route(
     """Publish a draft assignment so enrolled students can view its questions."""
     if user.role != "teacher":
         raise AppError(
-            code="FORBIDDEN",
+            code="ROLE_FORBIDDEN",
             message="Only teachers can publish assignments.",
             status_code=status.HTTP_403_FORBIDDEN,
         )

@@ -103,7 +103,11 @@ export default function School({ account }: { account: Account }) {
               ))}
             </div>
             {teacher && room.code && (
-              <ClassCode key={room.id} code={room.code} />
+              <ClassCode
+                key={room.id}
+                code={room.code}
+                studentCount={room.studentCount}
+              />
             )}
             {!classes && (
               <Link className="link" to="/classes">
@@ -135,7 +139,13 @@ export default function School({ account }: { account: Account }) {
   )
 }
 
-function ClassCode({ code }: { code: NonNullable<Classroom['code']> }) {
+function ClassCode({
+  code,
+  studentCount,
+}: {
+  code: NonNullable<Classroom['code']>
+  studentCount?: number | null | undefined
+}) {
   const { t } = useLocale()
   const copy = useMutation({
     mutationFn: async () => {
@@ -156,6 +166,12 @@ function ClassCode({ code }: { code: NonNullable<Classroom['code']> }) {
           {copy.isSuccess ? <Check /> : <Copy />}
         </button>
       </div>
+      {typeof studentCount === 'number' && (
+        <p className="text-sm">
+          {t('Enrolled students', 'जुड़े छात्र')}:{' '}
+          <span className="font-semibold">{studentCount}</span>
+        </p>
+      )}
       <span role="status">
         {copy.error
           ? t('Select the code to copy manually.', 'कोड चुनकर कॉपी करें।')
