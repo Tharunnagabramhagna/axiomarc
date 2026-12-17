@@ -13,7 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
     true,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
 
 
 def utc_now():
@@ -100,6 +100,10 @@ class Class(Base):
     memberships: Mapped[list["Membership"]] = relationship(back_populates="classroom")
     assignments: Mapped[list["Assignment"]] = relationship(back_populates="classroom")
 
+    @validates("join_code")
+    def _canonicalize_join_code(self, _key: str, value: str) -> str:
+        return value.strip().upper() if isinstance(value, str) else value
+
     __table_args__ = (
         CheckConstraint(
             "max_students IN (100, 200, 300, 400, 500, 600, 700, 800, 900, 1000)",
@@ -132,6 +136,7 @@ class Membership(Base):
     __table_args__ = (
         UniqueConstraint("class_id", "student_id", name="uq_membership_class_student"),
         Index("ix_memberships_student_id", "student_id"),
+        Index("ix_memberships_class_joined", "class_id", "joined_at", "id"),
     )
 
 
