@@ -71,6 +71,10 @@ def create_class(
     teacher_id: int,
     name: str,
     join_code: str,
+    *,
+    max_students: int = 100,
+    enrollment_open: bool = True,
+    request_id: str | None = None,
 ) -> Class:
     """Create and return a class owned by a teacher."""
     teacher = db.get(User, teacher_id)
@@ -78,23 +82,32 @@ def create_class(
         raise ValueError(f"Teacher with id {teacher_id} does not exist.")
     if teacher.role != "teacher":
         raise ValueError("Only users with role 'teacher' can create a class.")
+    if max_students not in (100, 200, 300, 400, 500, 600, 700, 800, 900, 1000):
+        raise ValueError("max_students must be a multiple of 100 between 100 and 1000.")
 
     classroom = Class(
         teacher_id=teacher_id,
         name=name,
-        join_code=join_code,
+        join_code=join_code.strip().upper(),
+        max_students=max_students,
+        enrollment_open=enrollment_open,
+        request_id=request_id.strip() if request_id else None,
     )
 
     db.add(classroom)
     return _commit_and_refresh(db, classroom)
 
 
-def get_class_by_join_code(db: Session, join_code: str) -> Class | None:
+def get_class_by_join_code(
+    db: Session, join_code: str, *, for_update: bool = False
+) -> Class | None:
     """Return a class by its join code (trimmed and case-insensitive)."""
     cleaned = join_code.strip().upper()
     if not cleaned:
         return None
     statement = select(Class).where(func.upper(func.trim(Class.join_code)) == cleaned)
+    if for_update and db.bind is not None and db.bind.dialect.name != "sqlite":
+        statement = statement.with_for_update()
     return db.scalar(statement)
 
 
@@ -103,16 +116,33 @@ def add_student_to_class(
     student_id: int,
     class_id: int,
 ) -> Membership:
-    """Add a student to a class and return the membership."""
+    """Add a student to a class atomically enforcing enrollment status and capacity."""
     student = db.get(User, student_id)
     if student is None:
         raise ValueError(f"Student with id {student_id} does not exist.")
     if student.role != "student":
         raise ValueError("Only users with role 'student' can be added to a class.")
 
-    classroom = db.get(Class, class_id)
+    if db.bind is not None and db.bind.dialect.name == "sqlite" and not db.in_transaction():
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+    stmt = select(Class).where(Class.id == class_id)
+    if db.bind is not None and db.bind.dialect.name != "sqlite":
+        stmt = stmt.with_for_update()
+    classroom = db.scalar(stmt)
     if classroom is None:
         raise ValueError(f"Class with id {class_id} does not exist.")
+    if not classroom.enrollment_open:
+        raise ValueError("Enrollment for this class is currently paused.")
+
+    current_count = int(
+        db.scalar(
+            select(func.count(Membership.id)).where(Membership.class_id == class_id)
+        )
+        or 0
+    )
+    if current_count >= classroom.max_students:
+        raise ValueError("Classroom has reached maximum student capacity.")
 
     membership = Membership(
         class_id=class_id,

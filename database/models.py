@@ -11,6 +11,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -67,6 +68,10 @@ class Session(Base):
 
     user: Mapped["User"] = relationship(back_populates="sessions")
 
+    __table_args__ = (
+        Index("ix_sessions_expires_at", "expires_at"),
+    )
+
 
 class Class(Base):
     __tablename__ = "classes"
@@ -80,6 +85,13 @@ class Class(Base):
     )
     name: Mapped[str] = mapped_column(String(150))
     join_code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    max_students: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=100, server_default="100"
+    )
+    enrollment_open: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now
     )
@@ -87,6 +99,17 @@ class Class(Base):
     teacher: Mapped["User"] = relationship(back_populates="classes")
     memberships: Mapped[list["Membership"]] = relationship(back_populates="classroom")
     assignments: Mapped[list["Assignment"]] = relationship(back_populates="classroom")
+
+    __table_args__ = (
+        CheckConstraint(
+            "max_students IN (100, 200, 300, 400, 500, 600, 700, 800, 900, 1000)",
+            name="ck_classes_max_students",
+        ),
+        UniqueConstraint(
+            "teacher_id", "request_id", name="uq_classes_teacher_request"
+        ),
+        Index("ix_classes_teacher_id", "teacher_id"),
+    )
 
 
 class Membership(Base):
@@ -108,6 +131,7 @@ class Membership(Base):
 
     __table_args__ = (
         UniqueConstraint("class_id", "student_id", name="uq_membership_class_student"),
+        Index("ix_memberships_student_id", "student_id"),
     )
 
 
