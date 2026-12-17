@@ -91,22 +91,41 @@ def _resolve_attempt(
     return None
 
 
-def _db_to_record(db: Session, row: Attempt) -> AttemptRecord:
+def _db_to_record(
+    db: Session,
+    row: Attempt,
+    *,
+    assignments_by_id: dict[int, Assignment] | None = None,
+    classes_by_id: dict[int, Class] | None = None,
+    questions_by_id: dict[int, Question] | None = None,
+) -> AttemptRecord:
     mode: AttemptMode = "class" if row.mode == "assignment" else "private"
     class_id: str | None = None
     assignment_id: str | None = None
     question_prompt = row.problem_text or ""
 
     if row.assignment_id is not None:
-        assignment = db.get(Assignment, row.assignment_id)
+        assignment = (
+            assignments_by_id.get(row.assignment_id)
+            if assignments_by_id is not None
+            else db.get(Assignment, row.assignment_id)
+        )
         if assignment is not None:
             assignment_id = assignment.public_id or str(assignment.id)
-            classroom = db.get(Class, assignment.class_id)
+            classroom = (
+                classes_by_id.get(assignment.class_id)
+                if classes_by_id is not None
+                else db.get(Class, assignment.class_id)
+            )
             if classroom is not None:
                 class_id = classroom.public_id or str(classroom.id)
 
     if row.question_id is not None and not row.confirmed_problem_text:
-        question = db.get(Question, row.question_id)
+        question = (
+            questions_by_id.get(row.question_id)
+            if questions_by_id is not None
+            else db.get(Question, row.question_id)
+        )
         if question is not None:
             question_prompt = question.prompt
 
@@ -420,6 +439,12 @@ class DatabaseAttemptRepository:
         db_req_id = _db_request_id(request_id) if request_id is not None else str(uuid4())
         async with self._lock_for(record.id):
             with self._session_factory() as db:
+                if (
+                    db.bind is not None
+                    and db.bind.dialect.name == "sqlite"
+                    and not db.in_transaction()
+                ):
+                    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
                 row = _resolve_attempt(db, record.id, for_update=True)
                 if row is None:
                     raise AppError(
@@ -546,7 +571,50 @@ class DatabaseAttemptRepository:
                 )
                 .order_by(Attempt.updated_at.desc(), Attempt.id.desc())
             ).all()
-            return [_db_to_record(db, row) for row in rows]
+            if not rows:
+                return []
+
+            assignment_ids = {
+                row.assignment_id for row in rows if row.assignment_id is not None
+            }
+            question_ids = {
+                row.question_id
+                for row in rows
+                if row.question_id is not None and not row.confirmed_problem_text
+            }
+
+            assignments_by_id: dict[int, Assignment] = {}
+            classes_by_id: dict[int, Class] = {}
+            questions_by_id: dict[int, Question] = {}
+
+            if assignment_ids:
+                a_rows = db.scalars(
+                    select(Assignment).where(Assignment.id.in_(assignment_ids))
+                ).all()
+                assignments_by_id = {a.id: a for a in a_rows}
+                class_ids = {a.class_id for a in a_rows}
+                if class_ids:
+                    c_rows = db.scalars(
+                        select(Class).where(Class.id.in_(class_ids))
+                    ).all()
+                    classes_by_id = {c.id: c for c in c_rows}
+
+            if question_ids:
+                q_rows = db.scalars(
+                    select(Question).where(Question.id.in_(question_ids))
+                ).all()
+                questions_by_id = {q.id: q for q in q_rows}
+
+            return [
+                _db_to_record(
+                    db,
+                    row,
+                    assignments_by_id=assignments_by_id,
+                    classes_by_id=classes_by_id,
+                    questions_by_id=questions_by_id,
+                )
+                for row in rows
+            ]
 
     async def get_class_owner(self, class_id: str) -> str | None:
         with self._session_factory() as db:

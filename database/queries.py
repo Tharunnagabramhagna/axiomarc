@@ -235,28 +235,33 @@ def get_published_assignments_for_student(
         .order_by(Assignment.id)
     ).all()
 
-    results = []
-    for assignment in assignments:
-        question_rows = db.execute(
-            select(Question.id, Question.prompt)
-            .where(Question.assignment_id == assignment.id)
-            .order_by(Question.id)
-        ).all()
-        results.append(
-            {
-                "id": assignment.id,
-                "class_id": assignment.class_id,
-                "title": assignment.title,
-                "status": assignment.status,
-                "created_at": assignment.created_at,
-                "published_at": assignment.published_at,
-                "questions": [
-                    {"id": row.id, "prompt": row.prompt}
-                    for row in question_rows
-                ],
-            }
+    if not assignments:
+        return []
+
+    assignment_ids = [a.id for a in assignments]
+    question_rows = db.execute(
+        select(Question.assignment_id, Question.id, Question.prompt)
+        .where(Question.assignment_id.in_(assignment_ids))
+        .order_by(Question.id)
+    ).all()
+    questions_by_assignment: dict[int, list[dict]] = {aid: [] for aid in assignment_ids}
+    for row in question_rows:
+        questions_by_assignment[int(row.assignment_id)].append(
+            {"id": row.id, "prompt": row.prompt}
         )
-    return results
+
+    return [
+        {
+            "id": assignment.id,
+            "class_id": assignment.class_id,
+            "title": assignment.title,
+            "status": assignment.status,
+            "created_at": assignment.created_at,
+            "published_at": assignment.published_at,
+            "questions": questions_by_assignment.get(assignment.id, []),
+        }
+        for assignment in assignments
+    ]
 
 
 def _require_student(db: Session, student_id: int) -> User:

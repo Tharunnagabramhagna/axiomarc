@@ -68,7 +68,7 @@ def _clear_session_cookie(response: Response, settings: Settings) -> None:
     response_model=AccountResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def register(
+def register(
     payload: RegisterRequest,
     response: Response,
     settings: Settings = Depends(get_app_settings),
@@ -127,7 +127,7 @@ async def register(
 
 
 @router.post("/auth/login", response_model=AccountResponse)
-async def login(
+def login(
     payload: LoginRequest,
     request: Request,
     response: Response,
@@ -163,7 +163,7 @@ async def login(
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(
+def logout(
     request: Request,
     response: Response,
     settings: Settings = Depends(get_app_settings),
@@ -179,7 +179,7 @@ async def logout(
 
 
 @router.get("/me", response_model=AccountResponse)
-async def get_me(
+def get_me(
     user: UserContext = Depends(get_authenticated_user),
 ) -> AccountResponse:
     """Return the currently authenticated user profile."""
@@ -192,13 +192,21 @@ async def get_me(
 
 
 @router.patch("/me", response_model=AccountResponse)
-async def update_me(
+def update_me(
     payload: UserPreferencesRequest,
     user: UserContext = Depends(get_authenticated_user),
     db: Session = Depends(get_db_session),
 ) -> AccountResponse:
     """Update the authenticated user's preferred language."""
-    updated = update_user_language(db, int(user.user_id), payload.language)
+    try:
+        user_pk = int(user.user_id)
+    except ValueError as exc:
+        raise AppError(
+            code="INVALID_USER",
+            message="Authenticated user ID is invalid.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        ) from exc
+    updated = update_user_language(db, user_pk, payload.language)
     return AccountResponse(
         id=str(updated.id),
         role="teacher" if updated.role == "teacher" else "student",

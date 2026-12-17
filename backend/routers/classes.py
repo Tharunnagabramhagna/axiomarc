@@ -1,5 +1,6 @@
 """Classroom, join-code enrollment, and assignment draft/publish routes."""
 
+from collections import defaultdict
 import secrets
 import string
 from uuid import uuid4
@@ -24,19 +25,26 @@ from backend.schemas.classes import (
     JoinClassRequest,
     SchoolSnapshotResponse,
 )
-from database.models import Assignment, Class, Membership, Question
+from database.models import Assignment, Class, Membership, Question, utc_now
 from database.queries import (
-    add_question,
     add_student_to_class,
-    create_assignment,
-    create_class,
     get_class_by_join_code,
-    publish_assignment,
 )
 
 router = APIRouter(tags=["classes"])
 
 _CODE_ALPHABET = string.ascii_uppercase + string.digits
+
+
+def _actor_pk(user: UserContext) -> int:
+    try:
+        return int(user.user_id)
+    except ValueError as exc:
+        raise AppError(
+            code="INVALID_USER",
+            message="Authenticated user ID is invalid.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        ) from exc
 
 
 def _generate_join_code(db: Session) -> str:
@@ -71,14 +79,25 @@ def _resolve_assignment(db: Session, assignment_ref: str) -> Assignment | None:
     return None
 
 
-def _assignment_to_item(db: Session, row: Assignment, class_ref: str) -> AssignmentItem:
-    prompts = list(
-        db.scalars(
-            select(Question.prompt)
-            .where(Question.assignment_id == row.id)
-            .order_by(Question.id.asc())
-        ).all()
-    )
+def _load_prompts_by_assignment(
+    db: Session, assignment_ids: list[int]
+) -> dict[int, list[str]]:
+    if not assignment_ids:
+        return {}
+    rows = db.execute(
+        select(Question.assignment_id, Question.prompt)
+        .where(Question.assignment_id.in_(assignment_ids))
+        .order_by(Question.id.asc())
+    ).all()
+    grouped: dict[int, list[str]] = defaultdict(list)
+    for aid, prompt in rows:
+        grouped[int(aid)].append(prompt)
+    return grouped
+
+
+def _assignment_to_item(
+    row: Assignment, class_ref: str, prompts: list[str]
+) -> AssignmentItem:
     return AssignmentItem(
         id=row.public_id or str(row.id),
         classId=class_ref,
@@ -90,12 +109,12 @@ def _assignment_to_item(db: Session, row: Assignment, class_ref: str) -> Assignm
 
 
 @router.get("/classes", response_model=SchoolSnapshotResponse)
-async def list_classes_and_assignments(
+def list_classes_and_assignments(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ) -> SchoolSnapshotResponse:
     """Return classrooms and assignments scoped by authenticated user role."""
-    actor_id = int(user.user_id)
+    actor_id = _actor_pk(user)
     if user.role == "teacher":
         rooms = list(
             db.scalars(
@@ -135,10 +154,13 @@ async def list_classes_and_assignments(
                 .order_by(Assignment.id.asc())
             ).all()
         )
+        prompts_map = _load_prompts_by_assignment(db, [a.id for a in assignments])
         return SchoolSnapshotResponse(
             rooms=room_items,
             assignments=[
-                _assignment_to_item(db, row, room_id_map[row.class_id])
+                _assignment_to_item(
+                    row, room_id_map[row.class_id], prompts_map.get(row.id, [])
+                )
                 for row in assignments
             ],
         )
@@ -173,17 +195,20 @@ async def list_classes_and_assignments(
             .order_by(Assignment.id.asc())
         ).all()
     )
+    prompts_map = _load_prompts_by_assignment(db, [a.id for a in assignments])
     return SchoolSnapshotResponse(
         rooms=room_items,
         assignments=[
-            _assignment_to_item(db, row, room_id_map[row.class_id])
+            _assignment_to_item(
+                row, room_id_map[row.class_id], prompts_map.get(row.id, [])
+            )
             for row in assignments
         ],
     )
 
 
 @router.post("/classes", response_model=ClassroomItem, status_code=status.HTTP_201_CREATED)
-async def create_classroom(
+def create_classroom(
     payload: CreateClassRequest,
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db_session),
@@ -195,13 +220,14 @@ async def create_classroom(
             message="Only teachers can create classes.",
             status_code=status.HTTP_403_FORBIDDEN,
         )
-    classroom = create_class(
-        db,
-        teacher_id=int(user.user_id),
+    teacher_id = _actor_pk(user)
+    classroom = Class(
+        teacher_id=teacher_id,
         name=payload.name,
         join_code=_generate_join_code(db),
+        public_id=str(uuid4()),
     )
-    classroom.public_id = str(uuid4())
+    db.add(classroom)
     db.commit()
     db.refresh(classroom)
     return ClassroomItem(
@@ -213,7 +239,7 @@ async def create_classroom(
 
 
 @router.post("/classes/join", response_model=ClassroomItem)
-async def join_classroom(
+def join_classroom(
     payload: JoinClassRequest,
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db_session),
@@ -233,7 +259,7 @@ async def join_classroom(
             status_code=status.HTTP_404_NOT_FOUND,
         )
 
-    student_id = int(user.user_id)
+    student_id = _actor_pk(user)
     existing = db.scalar(
         select(Membership).where(
             Membership.class_id == classroom.id,
@@ -265,7 +291,7 @@ async def join_classroom(
 
 
 @router.post("/assignments/draft", response_model=AssignmentItem)
-async def save_assignment_draft(
+def save_assignment_draft(
     payload: AssignmentDraftRequest,
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db_session),
@@ -284,7 +310,7 @@ async def save_assignment_draft(
             status_code=status.HTTP_403_FORBIDDEN,
         )
 
-    teacher_id = int(user.user_id)
+    teacher_id = _actor_pk(user)
     classroom = _resolve_class(db, payload.classId)
     if classroom is None or classroom.teacher_id != teacher_id:
         raise AppError(
@@ -302,25 +328,24 @@ async def save_assignment_draft(
                 message="Assignment version conflict.",
                 status_code=status.HTTP_409_CONFLICT,
             )
-        assignment = create_assignment(
-            db,
-            teacher_id=teacher_id,
+        assignment = Assignment(
             class_id=classroom.id,
+            public_id=payload.id,
             title=payload.title,
+            status="draft",
+            version=1,
         )
-        assignment.public_id = payload.id
-        assignment.version = 1
+        db.add(assignment)
+        db.flush()
+        db.add_all(
+            [
+                Question(assignment_id=assignment.id, prompt=prompt, answer_key="")
+                for prompt in payload.questions
+            ]
+        )
         db.commit()
         db.refresh(assignment)
-        for prompt in payload.questions:
-            add_question(
-                db,
-                teacher_id=teacher_id,
-                assignment_id=assignment.id,
-                prompt=prompt,
-                answer_key="",
-            )
-        return _assignment_to_item(db, assignment, class_ref)
+        return _assignment_to_item(assignment, class_ref, list(payload.questions))
 
     if existing.class_id != classroom.id:
         raise AppError(
@@ -338,21 +363,19 @@ async def save_assignment_draft(
     existing.title = payload.title
     existing.version += 1
     db.execute(delete(Question).where(Question.assignment_id == existing.id))
+    db.add_all(
+        [
+            Question(assignment_id=existing.id, prompt=prompt, answer_key="")
+            for prompt in payload.questions
+        ]
+    )
     db.commit()
-    for prompt in payload.questions:
-        add_question(
-            db,
-            teacher_id=teacher_id,
-            assignment_id=existing.id,
-            prompt=prompt,
-            answer_key="",
-        )
     db.refresh(existing)
-    return _assignment_to_item(db, existing, class_ref)
+    return _assignment_to_item(existing, class_ref, list(payload.questions))
 
 
 @router.post("/assignments/{assignment_id}/publish", response_model=AssignmentItem)
-async def publish_assignment_route(
+def publish_assignment_route(
     payload: AssignmentPublishRequest,
     assignment_id: str = Path(..., min_length=1, max_length=64),
     user: UserContext = Depends(get_current_user),
@@ -365,7 +388,7 @@ async def publish_assignment_route(
             message="Only teachers can publish assignments.",
             status_code=status.HTTP_403_FORBIDDEN,
         )
-    teacher_id = int(user.user_id)
+    teacher_id = _actor_pk(user)
     assignment = _resolve_assignment(db, assignment_id)
     if assignment is None:
         raise AppError(
@@ -387,11 +410,11 @@ async def publish_assignment_route(
             status_code=status.HTTP_409_CONFLICT,
         )
 
-    published = publish_assignment(
-        db, teacher_id=teacher_id, assignment_id=assignment.id
-    )
-    published.version += 1
+    assignment.status = "published"
+    assignment.published_at = utc_now()
+    assignment.version += 1
     db.commit()
-    db.refresh(published)
+    db.refresh(assignment)
     class_ref = classroom.public_id or str(classroom.id)
-    return _assignment_to_item(db, published, class_ref)
+    prompts_map = _load_prompts_by_assignment(db, [assignment.id])
+    return _assignment_to_item(assignment, class_ref, prompts_map.get(assignment.id, []))
