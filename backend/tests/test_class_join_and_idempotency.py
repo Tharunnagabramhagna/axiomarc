@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, inspect, select
+from sqlalchemy import create_engine, func, inspect, select, text
 
 from backend.core.config import Settings
 from backend.dependencies import get_session_factory, get_tutor_service
@@ -585,3 +585,135 @@ def test_alembic_upgrade_head_on_fresh_database_has_step_check_constraint(
         )
     finally:
         engine.dispose()
+
+
+def test_alembic_upgrade_from_initial_revision_preserves_existing_data(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "alembic_upgrade_existing.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+    repo_root = Path(__file__).resolve().parents[2]
+    env = dict(os.environ)
+    env["DATABASE_URL"] = db_url
+
+    base_proc = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "1ef9d92d240a"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert base_proc.returncode == 0, base_proc.stderr or base_proc.stdout
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (email, password_hash, role, created_at) "
+                    "VALUES ('legacy@school.edu', 'hash', 'teacher', '2026-12-16 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO classes (teacher_id, name, join_code, created_at) "
+                    "VALUES (1, 'Legacy Algebra', 'ARCLEG12', '2026-12-16 00:00:00')"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    head_proc = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert head_proc.returncode == 0, head_proc.stderr or head_proc.stdout
+
+    engine2 = create_engine(db_url)
+    try:
+        with engine2.connect() as conn:
+            row = conn.execute(
+                text("SELECT name, join_code, public_id FROM classes WHERE join_code = 'ARCLEG12'")
+            ).first()
+            assert row is not None
+            assert row[0] == "Legacy Algebra"
+            user_cols = {c["name"] for c in inspect(engine2).get_columns("users")}
+            assert {"name", "language"}.issubset(user_cols)
+    finally:
+        engine2.dispose()
+
+
+def test_csrf_origin_corrupt_image_constant_pow_and_lock_gc(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "hardening_residual.db"
+    settings = Settings(
+        app_env="development",
+        database_url=f"sqlite:///{db_file.as_posix()}",
+        cors_origins=["http://localhost:5173"],
+    )
+    app = create_app(settings=settings)
+    client = TestClient(app)
+
+    assert (
+        client.post(
+            "/api/auth/register",
+            json={
+                "name": "Teacher CSRF",
+                "email": "csrf@school.edu",
+                "password": "TeacherPass1!",
+                "role": "teacher",
+            },
+        ).status_code
+        == 201
+    )
+
+    csrf_block = client.post(
+        "/api/classes",
+        headers={"Origin": "https://evil.example"},
+        json={"name": "Blocked"},
+    )
+    assert csrf_block.status_code == 403
+    assert csrf_block.json()["error"]["code"] == "CSRF_ORIGIN_MISMATCH"
+
+    allowed = client.post(
+        "/api/classes",
+        headers={"Origin": "http://localhost:5173"},
+        json={"name": "Allowed"},
+    )
+    assert allowed.status_code == 201
+
+    corrupt = client.post(
+        "/api/tutor/extract",
+        files={"file": ("corrupt.png", b"not-a-valid-png-image", "image/png")},
+    )
+    assert corrupt.status_code == 422
+    assert corrupt.json()["error"]["code"] == "INVALID_IMAGE"
+
+    oversized_header = client.post(
+        "/api/tutor/extract",
+        headers={"Content-Length": str(12 * 1024 * 1024)},
+        files={"file": ("small.png", b"x", "image/png")},
+    )
+    assert oversized_header.status_code == 413
+    assert oversized_header.json()["error"]["code"] == "FILE_TOO_LARGE"
+
+    assert verify_steps(["(999999999999999999999999^6)^6 = x"]).status == "unverified"
+    assert verify_steps(["(((9^6)^6)^6)^6 = 0"]).status == "unverified"
+
+    repo = DatabaseAttemptRepository(get_session_factory(settings))
+
+    def _acquire_once() -> None:
+        lock = repo._lock_for("ephemeral-attempt")
+        assert lock is not None
+
+    _acquire_once()
+    import gc
+
+    gc.collect()
+    assert len(repo._attempt_locks) == 0

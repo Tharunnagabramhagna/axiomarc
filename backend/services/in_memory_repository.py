@@ -3,6 +3,7 @@
 import asyncio
 from collections import defaultdict
 from copy import deepcopy
+import weakref
 
 from backend.services.attempt_repository import (
     AttemptMode,
@@ -22,7 +23,9 @@ class InMemoryAttemptRepository:
         self._misconceptions: dict[tuple[str, str, str], set[str]] = defaultdict(set)
         # (attempt_id, request_id) -> StoredIdempotentCheck
         self._idempotent_checks: dict[tuple[str, str], StoredIdempotentCheck] = {}
-        self._attempt_locks: dict[str, asyncio.Lock] = {}
+        self._attempt_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
 
     def _lock_for(self, attempt_id: str) -> asyncio.Lock:
         lock = self._attempt_locks.get(attempt_id)
