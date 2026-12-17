@@ -1,18 +1,21 @@
-"""Classroom, join-code enrollment, and assignment draft/publish routes."""
+"""Classroom, join-code enrollment, capacity enforcement, roster, and assignment routes."""
 
 from collections import defaultdict
+import logging
 import secrets
-import string
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Path, status
+from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from backend.core.config import Settings
 from backend.core.errors import AppError
+from backend.core.rate_limit import enforce_rate_limit
 from backend.dependencies import (
     UserContext,
+    get_app_settings,
     get_current_user,
     get_db_session,
 )
@@ -20,20 +23,34 @@ from backend.schemas.classes import (
     AssignmentDraftRequest,
     AssignmentItem,
     AssignmentPublishRequest,
+    ClassRosterResponse,
+    ClassRosterStudent,
     ClassroomItem,
     CreateClassRequest,
+    EnrollmentStatus,
     JoinClassRequest,
+    RegenerateCodeRequest,
     SchoolSnapshotResponse,
+    UpdateClassRequest,
 )
-from database.models import Assignment, Class, Membership, Question, utc_now
-from database.queries import (
-    add_student_to_class,
-    get_class_by_join_code,
-)
+from database.models import Assignment, Class, Membership, Question, User, utc_now
+from database.queries import get_class_by_join_code
 
 router = APIRouter(tags=["classes"])
+logger = logging.getLogger("axiomarc.classes")
 
-_CODE_ALPHABET = string.ascii_uppercase + string.digits
+# 31-character human-readable alphabet excluding ambiguous 0, O, 1, I, L (31^7 ~= 2.75e10 codes)
+_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+_CODE_PREFIX = "ARC"
+_CODE_RANDOM_LENGTH = 7
+MAX_CODE_RETRIES = 8
+
+
+def _generate_candidate_code() -> str:
+    """Generate a cryptographically random, unambiguous 10-character classroom join code."""
+    return _CODE_PREFIX + "".join(
+        secrets.choice(_CODE_ALPHABET) for _ in range(_CODE_RANDOM_LENGTH)
+    )
 
 
 def _actor_pk(user: UserContext) -> int:
@@ -47,23 +64,24 @@ def _actor_pk(user: UserContext) -> int:
         ) from exc
 
 
-def _generate_join_code(db: Session) -> str:
-    for _ in range(12):
-        candidate = "ARC" + "".join(secrets.choice(_CODE_ALPHABET) for _ in range(5))
-        if get_class_by_join_code(db, candidate) is None:
-            return candidate
-    return uuid4().hex[:8].upper()
-
-
-def _resolve_class(db: Session, class_ref: str) -> Class | None:
+def _resolve_class(
+    db: Session, class_ref: str, *, for_update: bool = False
+) -> Class | None:
     cleaned = class_ref.strip()
     if not cleaned:
         return None
-    row = db.scalar(select(Class).where(Class.public_id == cleaned))
+    use_lock = for_update and db.bind is not None and db.bind.dialect.name != "sqlite"
+    stmt = select(Class).where(Class.public_id == cleaned)
+    if use_lock:
+        stmt = stmt.with_for_update()
+    row = db.scalar(stmt)
     if row is not None:
         return row
     if cleaned.isdigit():
-        return db.get(Class, int(cleaned))
+        pk_stmt = select(Class).where(Class.id == int(cleaned))
+        if use_lock:
+            pk_stmt = pk_stmt.with_for_update()
+        return db.scalar(pk_stmt)
     return None
 
 
@@ -77,6 +95,51 @@ def _resolve_assignment(db: Session, assignment_ref: str) -> Assignment | None:
     if cleaned.isdigit():
         return db.get(Assignment, int(cleaned))
     return None
+
+
+def _begin_sqlite_immediate(db: Session) -> None:
+    if db.bind is not None and db.bind.dialect.name == "sqlite":
+        if db.in_transaction():
+            db.rollback()
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def _enrollment_status(
+    *, enrollment_open: bool, student_count: int, max_students: int
+) -> EnrollmentStatus:
+    if not enrollment_open:
+        return "paused"
+    if student_count >= max_students:
+        return "full"
+    return "open"
+
+
+def _classroom_to_item(
+    room: Class,
+    *,
+    student_count: int | None,
+    include_code: bool,
+) -> ClassroomItem:
+    remaining = (
+        max(0, room.max_students - student_count)
+        if student_count is not None
+        else None
+    )
+    eff_count = student_count if student_count is not None else 0
+    return ClassroomItem(
+        id=room.public_id or str(room.id),
+        name=room.name,
+        code=room.join_code if include_code else None,
+        maxStudents=room.max_students,
+        studentCount=student_count,
+        remainingSeats=remaining,
+        enrollmentOpen=room.enrollment_open,
+        enrollmentStatus=_enrollment_status(
+            enrollment_open=room.enrollment_open,
+            student_count=eff_count,
+            max_students=room.max_students,
+        ),
+    )
 
 
 def _load_prompts_by_assignment(
@@ -108,6 +171,28 @@ def _assignment_to_item(
     )
 
 
+def _check_idempotent_class_match(
+    existing: Class, payload: CreateClassRequest, db: Session
+) -> ClassroomItem:
+    if (
+        existing.name != payload.name
+        or existing.max_students != payload.maxStudents
+        or existing.enrollment_open != payload.enrollmentOpen
+    ):
+        raise AppError(
+            code="REQUEST_ID_CONFLICT",
+            message="This class creation requestId was already used with different details.",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+    count = int(
+        db.scalar(
+            select(func.count(Membership.id)).where(Membership.class_id == existing.id)
+        )
+        or 0
+    )
+    return _classroom_to_item(existing, student_count=count, include_code=True)
+
+
 @router.get("/classes", response_model=SchoolSnapshotResponse)
 def list_classes_and_assignments(
     user: UserContext = Depends(get_current_user),
@@ -136,11 +221,10 @@ def list_classes_and_assignments(
             ).all()
             student_counts = {int(cid): int(cnt) for cid, cnt in count_rows}
         room_items = [
-            ClassroomItem(
-                id=room.public_id or str(room.id),
-                name=room.name,
-                code=room.join_code,
-                studentCount=student_counts.get(room.id, 0),
+            _classroom_to_item(
+                room,
+                student_count=student_counts.get(room.id, 0),
+                include_code=True,
             )
             for room in rooms
         ]
@@ -174,11 +258,7 @@ def list_classes_and_assignments(
         ).all()
     )
     room_items = [
-        ClassroomItem(
-            id=room.public_id or str(room.id),
-            name=room.name,
-            code=None,
-        )
+        _classroom_to_item(room, student_count=None, include_code=False)
         for room in rooms
     ]
     room_id_map = {room.id: (room.public_id or str(room.id)) for room in rooms}
@@ -211,9 +291,10 @@ def list_classes_and_assignments(
 def create_classroom(
     payload: CreateClassRequest,
     user: UserContext = Depends(get_current_user),
+    settings: Settings = Depends(get_app_settings),
     db: Session = Depends(get_db_session),
 ) -> ClassroomItem:
-    """Create a teacher-owned class with a unique join code."""
+    """Create a teacher-owned class with globally DB-unique join code and capacity."""
     if user.role != "teacher":
         raise AppError(
             code="ROLE_FORBIDDEN",
@@ -221,20 +302,289 @@ def create_classroom(
             status_code=status.HTTP_403_FORBIDDEN,
         )
     teacher_id = _actor_pk(user)
-    classroom = Class(
-        teacher_id=teacher_id,
-        name=payload.name,
-        join_code=_generate_join_code(db),
-        public_id=str(uuid4()),
+    enforce_rate_limit(
+        settings=settings,
+        key=f"class_create:user:{teacher_id}",
+        limit=settings.rate_limit_class_create_per_min,
+        message="Too many classroom creation requests. Wait a moment before creating another.",
     )
-    db.add(classroom)
-    db.commit()
-    db.refresh(classroom)
-    return ClassroomItem(
-        id=classroom.public_id or str(classroom.id),
+
+    if payload.requestId is not None:
+        existing_req = db.scalar(
+            select(Class).where(
+                Class.teacher_id == teacher_id,
+                Class.request_id == payload.requestId,
+            )
+        )
+        if existing_req is not None:
+            return _check_idempotent_class_match(existing_req, payload, db)
+
+    last_exc: IntegrityError | None = None
+    for attempt in range(1, MAX_CODE_RETRIES + 1):
+        candidate_code = _generate_candidate_code().strip().upper()
+        classroom = Class(
+            teacher_id=teacher_id,
+            name=payload.name,
+            join_code=candidate_code,
+            public_id=str(uuid4()),
+            max_students=payload.maxStudents,
+            enrollment_open=payload.enrollmentOpen,
+            request_id=payload.requestId,
+        )
+        try:
+            _begin_sqlite_immediate(db)
+            db.add(classroom)
+            db.commit()
+            db.refresh(classroom)
+            return _classroom_to_item(classroom, student_count=0, include_code=True)
+        except IntegrityError as exc:
+            db.rollback()
+            last_exc = exc
+            if payload.requestId is not None:
+                existing_req = db.scalar(
+                    select(Class).where(
+                        Class.teacher_id == teacher_id,
+                        Class.request_id == payload.requestId,
+                    )
+                )
+                if existing_req is not None:
+                    return _check_idempotent_class_match(existing_req, payload, db)
+            logger.warning(
+                "event=class_code_collision attempt=%s/%s teacher_id=%s",
+                attempt,
+                MAX_CODE_RETRIES,
+                teacher_id,
+            )
+
+    logger.error(
+        "event=class_code_generation_failed retries=%s teacher_id=%s err=%s",
+        MAX_CODE_RETRIES,
+        teacher_id,
+        type(last_exc).__name__ if last_exc else "unknown",
+    )
+    raise AppError(
+        code="CLASS_CODE_GENERATION_FAILED",
+        message="Unable to allocate a unique class code right now. Please try again.",
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
+
+
+@router.patch("/classes/{class_id}", response_model=ClassroomItem)
+def update_classroom_settings(
+    payload: UpdateClassRequest,
+    class_id: str = Path(..., min_length=1, max_length=64),
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> ClassroomItem:
+    """Update classroom capacity or pause/reopen enrollment (owner teacher only)."""
+    if user.role != "teacher":
+        raise AppError(
+            code="ROLE_FORBIDDEN",
+            message="Only teachers can manage classrooms.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    teacher_id = _actor_pk(user)
+    try:
+        _begin_sqlite_immediate(db)
+        classroom = _resolve_class(db, class_id, for_update=True)
+        if classroom is None:
+            raise AppError(
+                code="CLASS_NOT_FOUND",
+                message="Classroom not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if classroom.teacher_id != teacher_id:
+            raise AppError(
+                code="FORBIDDEN",
+                message="You do not own this class.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        enrolled = int(
+            db.scalar(
+                select(func.count(Membership.id)).where(Membership.class_id == classroom.id)
+            )
+            or 0
+        )
+        if payload.maxStudents is not None:
+            if payload.maxStudents < enrolled:
+                logger.warning(
+                    "event=capacity_reduction_rejected class_id=%s requested=%s enrolled=%s",
+                    classroom.id,
+                    payload.maxStudents,
+                    enrolled,
+                )
+                raise AppError(
+                    code="CAPACITY_BELOW_ENROLLMENT",
+                    message=(
+                        f"Cannot reduce capacity to {payload.maxStudents} because "
+                        f"{enrolled} student(s) are already enrolled."
+                    ),
+                    status_code=status.HTTP_409_CONFLICT,
+                )
+            classroom.max_students = payload.maxStudents
+
+        if payload.enrollmentOpen is not None:
+            classroom.enrollment_open = payload.enrollmentOpen
+
+        db.commit()
+        db.refresh(classroom)
+        return _classroom_to_item(
+            classroom, student_count=enrolled, include_code=True
+        )
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post("/classes/{class_id}/regenerate-code", response_model=ClassroomItem)
+def regenerate_class_code(
+    payload: RegenerateCodeRequest,
+    class_id: str = Path(..., min_length=1, max_length=64),
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> ClassroomItem:
+    """Atomically rotate a classroom's join code, invalidating the old code for new joins."""
+    if user.role != "teacher":
+        raise AppError(
+            code="ROLE_FORBIDDEN",
+            message="Only teachers can regenerate class codes.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    if not payload.confirm:
+        raise AppError(
+            code="CONFIRMATION_REQUIRED",
+            message="Confirm code regeneration before invalidating the existing join code.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    teacher_id = _actor_pk(user)
+
+    for attempt in range(1, MAX_CODE_RETRIES + 1):
+        try:
+            _begin_sqlite_immediate(db)
+            classroom = _resolve_class(db, class_id, for_update=True)
+            if classroom is None:
+                raise AppError(
+                    code="CLASS_NOT_FOUND",
+                    message="Classroom not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            if classroom.teacher_id != teacher_id:
+                raise AppError(
+                    code="FORBIDDEN",
+                    message="You do not own this class.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
+
+            old_code = classroom.join_code
+            candidate = _generate_candidate_code().strip().upper()
+            while candidate == old_code:
+                candidate = _generate_candidate_code().strip().upper()
+            classroom.join_code = candidate
+            db.commit()
+            db.refresh(classroom)
+            enrolled = int(
+                db.scalar(
+                    select(func.count(Membership.id)).where(
+                        Membership.class_id == classroom.id
+                    )
+                )
+                or 0
+            )
+            logger.info(
+                "event=class_code_regenerated class_id=%s teacher_id=%s",
+                classroom.id,
+                teacher_id,
+            )
+            return _classroom_to_item(
+                classroom, student_count=enrolled, include_code=True
+            )
+        except IntegrityError:
+            db.rollback()
+            logger.warning(
+                "event=class_code_collision action=regenerate attempt=%s/%s",
+                attempt,
+                MAX_CODE_RETRIES,
+            )
+
+    raise AppError(
+        code="CLASS_CODE_GENERATION_FAILED",
+        message="Unable to allocate a unique replacement class code right now.",
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
+
+
+@router.get("/classes/{class_id}/students", response_model=ClassRosterResponse)
+def get_classroom_roster(
+    class_id: str = Path(..., min_length=1, max_length=64),
+    page: int = Query(default=1, ge=1, le=10000),
+    pageSize: int = Query(default=25, ge=1, le=100),
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> ClassRosterResponse:
+    """Return a paginated student roster strictly to the classroom's owning teacher."""
+    if user.role != "teacher":
+        raise AppError(
+            code="ROLE_FORBIDDEN",
+            message="Only teachers can inspect a classroom roster.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    teacher_id = _actor_pk(user)
+    classroom = _resolve_class(db, class_id)
+    if classroom is None:
+        raise AppError(
+            code="CLASS_NOT_FOUND",
+            message="Classroom not found.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    if classroom.teacher_id != teacher_id:
+        raise AppError(
+            code="FORBIDDEN",
+            message="You do not own this class.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+
+    total = int(
+        db.scalar(
+            select(func.count(Membership.id)).where(Membership.class_id == classroom.id)
+        )
+        or 0
+    )
+    offset = (page - 1) * pageSize
+    rows = db.execute(
+        select(User.id, User.name, User.email, Membership.joined_at)
+        .join(Membership, Membership.student_id == User.id)
+        .where(Membership.class_id == classroom.id)
+        .order_by(Membership.joined_at.asc(), Membership.id.asc())
+        .offset(offset)
+        .limit(pageSize)
+    ).all()
+
+    return ClassRosterResponse(
+        classId=classroom.public_id or str(classroom.id),
         name=classroom.name,
         code=classroom.join_code,
-        studentCount=0,
+        maxStudents=classroom.max_students,
+        studentCount=total,
+        remainingSeats=max(0, classroom.max_students - total),
+        enrollmentOpen=classroom.enrollment_open,
+        enrollmentStatus=_enrollment_status(
+            enrollment_open=classroom.enrollment_open,
+            student_count=total,
+            max_students=classroom.max_students,
+        ),
+        page=page,
+        pageSize=pageSize,
+        total=total,
+        items=[
+            ClassRosterStudent(
+                id=str(uid),
+                name=name or email.split("@")[0],
+                email=email,
+                joinedAt=joined_at,
+            )
+            for uid, name, email, joined_at in rows
+        ],
     )
 
 
@@ -242,39 +592,101 @@ def create_classroom(
 def join_classroom(
     payload: JoinClassRequest,
     user: UserContext = Depends(get_current_user),
+    settings: Settings = Depends(get_app_settings),
     db: Session = Depends(get_db_session),
 ) -> ClassroomItem:
-    """Enroll a student in a class using a join code (never grants teacher access)."""
+    """Enroll a student in a class atomically enforcing enrollment_open and max_students."""
     if user.role != "student":
         raise AppError(
             code="ROLE_FORBIDDEN",
             message="Only student accounts can join a class. Your active session is currently a teacher account.",
             status_code=status.HTTP_403_FORBIDDEN,
         )
-    classroom = get_class_by_join_code(db, payload.code)
-    if classroom is None:
-        raise AppError(
-            code="CLASS_CODE_NOT_FOUND",
-            message="Class code not found. Check the code with your teacher.",
-            status_code=status.HTTP_404_NOT_FOUND,
-        )
 
     student_id = _actor_pk(user)
-    existing = db.scalar(
-        select(Membership).where(
-            Membership.class_id == classroom.id,
-            Membership.student_id == student_id,
-        )
+    fail_key = f"join_fail:user:{student_id}"
+    enforce_rate_limit(
+        settings=settings,
+        key=fail_key,
+        limit=settings.rate_limit_join_fail_per_min,
+        message="Too many invalid class code attempts. Please wait a minute before trying again.",
+        record_hit=False,
     )
-    if existing is not None:
-        raise AppError(
-            code="ALREADY_ENROLLED",
-            message="You are already enrolled in this class.",
-            status_code=status.HTTP_409_CONFLICT,
-        )
 
     try:
-        add_student_to_class(db, student_id=student_id, class_id=classroom.id)
+        _begin_sqlite_immediate(db)
+        classroom = get_class_by_join_code(db, payload.code, for_update=True)
+        if classroom is None:
+            enforce_rate_limit(
+                settings=settings,
+                key=fail_key,
+                limit=settings.rate_limit_join_fail_per_min,
+                message="Too many invalid class code attempts. Please wait a minute before trying again.",
+                record_hit=True,
+            )
+            raise AppError(
+                code="CLASS_CODE_NOT_FOUND",
+                message="Class code not found. Check the code with your teacher.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        existing = db.scalar(
+            select(Membership).where(
+                Membership.class_id == classroom.id,
+                Membership.student_id == student_id,
+            )
+        )
+        if existing is not None:
+            raise AppError(
+                code="ALREADY_ENROLLED",
+                message="You are already enrolled in this class.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        if not classroom.enrollment_open:
+            logger.info(
+                "event=enrollment_paused_rejected class_id=%s student_id=%s",
+                classroom.id,
+                student_id,
+            )
+            raise AppError(
+                code="ENROLLMENT_PAUSED",
+                message="Enrollment for this class is currently paused by the teacher.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        current_count = int(
+            db.scalar(
+                select(func.count(Membership.id)).where(
+                    Membership.class_id == classroom.id
+                )
+            )
+            or 0
+        )
+        if current_count >= classroom.max_students:
+            logger.info(
+                "event=capacity_rejected class_id=%s max_students=%s enrolled=%s",
+                classroom.id,
+                classroom.max_students,
+                current_count,
+            )
+            raise AppError(
+                code="CLASSROOM_FULL",
+                message=(
+                    f"This classroom is full ({classroom.max_students}/"
+                    f"{classroom.max_students} students enrolled)."
+                ),
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        membership = Membership(class_id=classroom.id, student_id=student_id)
+        db.add(membership)
+        db.commit()
+        return _classroom_to_item(
+            classroom,
+            student_count=None,
+            include_code=False,
+        )
     except IntegrityError as exc:
         db.rollback()
         raise AppError(
@@ -282,12 +694,9 @@ def join_classroom(
             message="You are already enrolled in this class.",
             status_code=status.HTTP_409_CONFLICT,
         ) from exc
-
-    return ClassroomItem(
-        id=classroom.public_id or str(classroom.id),
-        name=classroom.name,
-        code=None,
-    )
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.post("/assignments/draft", response_model=AssignmentItem)
