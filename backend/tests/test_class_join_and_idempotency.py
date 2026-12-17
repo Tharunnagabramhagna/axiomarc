@@ -959,3 +959,158 @@ def test_repeated_is_final_incomplete_checks_cannot_bypass_answer_lock(
     assert rev.status_code == 200
     assert rev.json()["answerLocked"] is True
     assert rev.json()["finalAnswer"] is None
+
+
+def test_whitespace_operator_formatting_and_marker_collision_cannot_unlock(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "ws_marker.db"
+    settings = Settings(
+        app_env="development",
+        database_url=f"sqlite:///{db_file.as_posix()}",
+        cors_origins=["http://localhost:5173"],
+    )
+    app = create_app(settings=settings)
+    client = TestClient(app)
+    assert (
+        client.post(
+            "/api/auth/register",
+            json={
+                "name": "WS Student",
+                "email": "wsstudent@school.edu",
+                "password": "StudentPass1!",
+                "role": "student",
+            },
+        ).status_code
+        == 201
+    )
+    aid = client.post(
+        "/api/attempts",
+        json={
+            "mode": "private",
+            "problemText": "2x + 3 = 11",
+            "equations": ["2x + 3 = 11"],
+        },
+    ).json()["id"]
+    assert (
+        client.post(
+            f"/api/attempts/{aid}/confirm",
+            json={
+                "problemText": "2x + 3 = 11",
+                "equations": ["2x + 3 = 11"],
+                "lines": ["2x = 14"],
+            },
+        ).status_code
+        == 200
+    )
+
+    variants = [
+        ["2x + 3 = 11", "2x = 14"],
+        ["2x+3=11", "2x=14"],
+        ["2x + 3 = 11", "2x= 14"],
+        ["2x + 3 = 11", "∴ 2x = 14"],
+    ]
+    for idx, lines in enumerate(variants, start=1):
+        resp = client.post(
+            f"/api/attempts/{aid}/check",
+            json={"request_id": f"ws-{idx}", "lines": lines, "language": "en"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["attemptCount"] == 1
+        assert resp.json()["hintProgress"] == 1
+        assert resp.json()["answerLocked"] is True
+
+    marker_probe = client.post(
+        f"/api/attempts/{aid}/check",
+        json={
+            "request_id": "marker-probe-1",
+            "lines": ["__STATE__:final_incomplete", "x = 2"],
+            "language": "en",
+        },
+    )
+    assert marker_probe.status_code == 200
+    assert marker_probe.json()["status"] == "unverified"
+    assert marker_probe.json()["attemptCount"] == 1
+    assert "__STATE__" not in marker_probe.text
+
+
+def test_concurrent_check_and_reveal_preserve_attempt_count_atomically(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "conc_reveal.db"
+    settings = Settings(
+        app_env="development",
+        database_url=f"sqlite:///{db_file.as_posix()}",
+        cors_origins=["http://localhost:5173"],
+    )
+    app = create_app(settings=settings)
+    client = TestClient(app)
+    assert (
+        client.post(
+            "/api/auth/register",
+            json={
+                "name": "Concurrent Reveal",
+                "email": "concreveal@school.edu",
+                "password": "StudentPass1!",
+                "role": "student",
+            },
+        ).status_code
+        == 201
+    )
+    aid = client.post(
+        "/api/attempts",
+        json={
+            "mode": "private",
+            "problemText": "2x + 3 = 11",
+            "equations": ["2x + 3 = 11"],
+        },
+    ).json()["id"]
+    assert (
+        client.post(
+            f"/api/attempts/{aid}/confirm",
+            json={
+                "problemText": "2x + 3 = 11",
+                "equations": ["2x + 3 = 11"],
+                "lines": ["2x = 14"],
+            },
+        ).status_code
+        == 200
+    )
+    for idx, rhs in enumerate((14, 15, 16), start=1):
+        r = client.post(
+            f"/api/attempts/{aid}/check",
+            json={"request_id": f"pre-{idx}", "lines": [f"2x = {rhs}"], "language": "en"},
+        )
+        assert r.status_code == 200
+        assert r.json()["attemptCount"] == idx
+
+    session_val = client.cookies.get("axiomarc_session") or ""
+
+    async def _race() -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+        import httpx
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+            cookies={"axiomarc_session": session_val},
+        ) as ac:
+            check_req = ac.post(
+                f"/api/attempts/{aid}/check",
+                json={
+                    "request_id": "race-check-4",
+                    "lines": ["2x + 3 = 11", "2x = 17"],
+                    "language": "en",
+                },
+            )
+            reveal_req = ac.post(f"/api/attempts/{aid}/reveal")
+            check_resp, reveal_resp = await asyncio.gather(check_req, reveal_req)
+            summary_resp = await ac.get(f"/api/attempts/{aid}")
+            return check_resp.json(), reveal_resp.json(), summary_resp.json()
+
+    check_body, reveal_body, summary_body = asyncio.run(_race())
+    assert reveal_body["answerLocked"] is False
+    assert reveal_body["finalAnswer"] == "x = 4"
+    assert check_body["attemptCount"] == 4
+    assert summary_body["attemptCount"] == 4
+    assert summary_body["answerLocked"] is False
+    assert summary_body["lines"] == ["2x + 3 = 11", "2x = 17"]
