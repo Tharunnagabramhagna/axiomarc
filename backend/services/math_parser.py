@@ -13,6 +13,10 @@ import sympy as sp
 
 _MAX_LINE_LENGTH = 240
 _MAX_EXPONENT = 6
+_MAX_PAREN_DEPTH = 12
+_MAX_NUMBER_DIGITS = 24
+_MAX_AST_NODES = 150
+_MAX_COMPLEXITY_DEGREE = 12
 _ALLOWED_VARIABLES = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
@@ -253,6 +257,9 @@ def _tokenize(text: str) -> list[_Token]:
         pos = match.end()
         if kind == "WS":
             continue
+        if kind == "NUMBER":
+            if len(value.replace(".", "")) > _MAX_NUMBER_DIGITS:
+                raise UnsupportedMathError("Number literal exceeds supported precision.")
         if kind == "IDENT":
             # Multi-letter identifiers (e.g. sin, cos, eval) are rejected.
             if len(value) != 1 or value not in _ALLOWED_VARIABLES:
@@ -261,12 +268,49 @@ def _tokenize(text: str) -> list[_Token]:
     return tokens
 
 
+def _check_expr_complexity(expr: sp.Expr) -> None:
+    """Reject overly deep or high-degree ASTs before SymPy calls sp.expand()."""
+    nodes = 0
+
+    def _degree_bound(node: sp.Basic) -> int:
+        nonlocal nodes
+        nodes += 1
+        if nodes > _MAX_AST_NODES:
+            raise UnsupportedMathError("Expression exceeds supported complexity.")
+        if node.is_Symbol:
+            return 1
+        if not node.free_symbols:
+            return 0
+        if isinstance(node, sp.Add):
+            return max((_degree_bound(arg) for arg in node.args), default=0)
+        if isinstance(node, sp.Mul):
+            total = 0
+            for arg in node.args:
+                total += _degree_bound(arg)
+                if total > _MAX_COMPLEXITY_DEGREE:
+                    raise UnsupportedMathError("Expression degree exceeds supported range.")
+            return total
+        if isinstance(node, sp.Pow):
+            base_deg = _degree_bound(node.base)
+            if node.exp.is_Integer:
+                exp_int = abs(int(node.exp))
+                bound = base_deg * exp_int
+                if bound > _MAX_COMPLEXITY_DEGREE:
+                    raise UnsupportedMathError("Exponentiated expression exceeds supported degree.")
+                return bound
+            return max(base_deg, 1)
+        return max((_degree_bound(arg) for arg in node.args), default=0)
+
+    _degree_bound(expr)
+
+
 class _Parser:
     """Recursive-descent parser for allowlisted polynomial/radical expressions."""
 
     def __init__(self, tokens: list[_Token]) -> None:
         self._tokens = tokens
         self._idx = 0
+        self._depth = 0
         self.variables: set[sp.Symbol] = set()
 
     def _peek(self, offset: int = 0) -> _Token | None:
@@ -282,6 +326,7 @@ class _Parser:
         expr = self._parse_add_sub()
         if self._peek() is not None:
             raise UnsupportedMathError("Unexpected trailing tokens.")
+        _check_expr_complexity(expr)
         return expr
 
     def _parse_add_sub(self) -> sp.Expr:
@@ -357,12 +402,18 @@ class _Parser:
             self._consume()
             nxt = self._peek()
             if nxt is not None and nxt.kind == "LPAREN":
+                if self._depth >= _MAX_PAREN_DEPTH:
+                    raise UnsupportedMathError("Parenthesis nesting exceeds supported depth.")
+                self._depth += 1
                 self._consume()
-                inner = self._parse_add_sub()
-                closing = self._peek()
-                if closing is None or closing.kind != "RPAREN":
-                    raise UnsupportedMathError("Unmatched '(' in square root.")
-                self._consume()
+                try:
+                    inner = self._parse_add_sub()
+                    closing = self._peek()
+                    if closing is None or closing.kind != "RPAREN":
+                        raise UnsupportedMathError("Unmatched '(' in square root.")
+                    self._consume()
+                finally:
+                    self._depth -= 1
                 return sp.sqrt(inner)
             if nxt is not None and nxt.kind == "OP" and nxt.value == "-":
                 after = self._peek(1)
@@ -374,12 +425,18 @@ class _Parser:
             return sp.sqrt(inner)
 
         if tok.kind == "LPAREN":
+            if self._depth >= _MAX_PAREN_DEPTH:
+                raise UnsupportedMathError("Parenthesis nesting exceeds supported depth.")
+            self._depth += 1
             self._consume()
-            expr = self._parse_add_sub()
-            closing = self._peek()
-            if closing is None or closing.kind != "RPAREN":
-                raise UnsupportedMathError("Unmatched '(' in expression.")
-            self._consume()
+            try:
+                expr = self._parse_add_sub()
+                closing = self._peek()
+                if closing is None or closing.kind != "RPAREN":
+                    raise UnsupportedMathError("Unmatched '(' in expression.")
+                self._consume()
+            finally:
+                self._depth -= 1
             return expr
 
         raise UnsupportedMathError(f"Unexpected token '{tok.value}'.")

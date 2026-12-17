@@ -79,7 +79,14 @@ async def open_task_attempt(
             status_code=status.HTTP_403_FORBIDDEN,
         )
 
-    student_id = int(user.user_id)
+    try:
+        student_id = int(user.user_id)
+    except ValueError as exc:
+        raise AppError(
+            code="INVALID_USER",
+            message="Authenticated user ID is invalid.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        ) from exc
     membership = db.scalar(
         select(Membership).where(
             Membership.class_id == assignment.class_id,

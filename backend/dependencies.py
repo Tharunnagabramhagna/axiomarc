@@ -43,7 +43,7 @@ def get_app_settings(request: Request) -> Settings:
 def _build_session_factory(database_url: str) -> sessionmaker[Session]:
     kwargs: dict[str, object] = {}
     if database_url.startswith("sqlite"):
-        kwargs["connect_args"] = {"check_same_thread": False}
+        kwargs["connect_args"] = {"check_same_thread": False, "timeout": 15.0}
         if database_url == "sqlite:///:memory:":
             kwargs["poolclass"] = StaticPool
     else:
@@ -52,11 +52,15 @@ def _build_session_factory(database_url: str) -> sessionmaker[Session]:
 
     engine = create_engine(database_url, **kwargs)
     if database_url.startswith("sqlite"):
+        is_memory = database_url == "sqlite:///:memory:"
 
         @event.listens_for(engine, "connect")
         def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA busy_timeout=15000")
+            if not is_memory:
+                cursor.execute("PRAGMA journal_mode=WAL")
             cursor.close()
 
     Base.metadata.create_all(engine)
