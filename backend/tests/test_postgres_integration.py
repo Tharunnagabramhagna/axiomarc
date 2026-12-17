@@ -108,7 +108,7 @@ def test_postgres_migrations_capacity_concurrency_and_row_locks() -> None:
     teacher_client.cookies.set("axiomarc_session", t_raw)
 
     # Create 25 concurrent identical-name classes -> all distinct unique codes
-    async def _concurrent_pg_suite() -> None:
+    async def _concurrent_pg_suite() -> str:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver", timeout=30.0
         ) as ac:
@@ -201,8 +201,9 @@ def test_postgres_migrations_capacity_concurrency_and_row_locks() -> None:
             assert roster.status_code == 200
             assert roster.json()["studentCount"] == 100
             assert roster.json()["total"] >= 1
+            return target_id
 
-    asyncio.run(_concurrent_pg_suite())
+    target_id = asyncio.run(_concurrent_pg_suite())
 
     # Verify DB count + PG index query plan directly
     with sf() as db:
