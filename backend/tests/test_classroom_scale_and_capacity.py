@@ -661,3 +661,293 @@ def test_concurrent_auth_sessions_restart_and_fair_rate_limits(tmp_path: Path) -
     client_restart2 = TestClient(restarted_app)
     client_restart2.cookies.set("axiomarc_session", login_r.cookies["axiomarc_session"])
     assert client_restart2.get("/api/me").status_code == 200
+
+
+def test_join_code_index_query_plan_and_alembic_4c1d2e3f4a5b(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+    from backend.core.security import hash_password
+
+    app, settings, _db = _make_app(tmp_path, "plan.db")
+    sf = get_session_factory(settings)
+    with sf() as db:
+        t = User(email="idx_t@school.edu", password_hash=hash_password("Pass123!"), role="teacher", name="T")
+        db.add(t)
+        db.flush()
+        c = Class(teacher_id=t.id, name="कक्षा १० — गणित", join_code="  arc_trim1 ", public_id="trim-1")
+        assert c.join_code == "ARC_TRIM1"
+        db.add(c)
+        db.commit()
+
+        plan_rows = db.execute(
+            text("EXPLAIN QUERY PLAN SELECT * FROM classes WHERE join_code = 'ARC_TRIM1'")
+        ).all()
+        plan_text = " ".join(str(r[-1]) for r in plan_rows)
+        assert "USING INDEX ix_classes_join_code" in plan_text
+        assert "SCAN classes" not in plan_text
+
+        from database.queries import get_class_by_join_code
+
+        assert get_class_by_join_code(db, "  arc_trim1 ") is not None
+
+    # Alembic 3b9c1d2e3f4a -> 4c1d2e3f4a5b canonicalizes legacy rows and adds ix_memberships_class_joined
+    repo_root = Path(__file__).resolve().parents[2]
+    mig_db = tmp_path / "mig_canon.db"
+    mig_url = f"sqlite:///{mig_db.as_posix()}"
+    env = os.environ.copy()
+    env["DATABASE_URL"] = mig_url
+    up1 = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "3b9c1d2e3f4a"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert up1.returncode == 0, up1.stderr or up1.stdout
+
+    eng = create_engine(mig_url)
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (email, password_hash, role, name, created_at) "
+                "VALUES ('canon_t@s.edu', 'h', 'teacher', 'T', '2026-12-17 00:00:00')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO classes (teacher_id, name, join_code, created_at) "
+                "VALUES (1, 'Legacy', '  arcOld99 ', '2026-12-17 00:00:00')"
+            )
+        )
+
+    up2 = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert up2.returncode == 0, up2.stderr or up2.stdout
+    with eng.connect() as conn:
+        code_after = conn.execute(text("SELECT join_code FROM classes WHERE id = 1")).scalar_one()
+        assert code_after == "ARCOLD99"
+        idxs = [r[1] for r in conn.execute(text("PRAGMA index_list('memberships')")).all()]
+        assert "ix_memberships_class_joined" in idxs
+
+        # Verify roster query uses composite index cleanly
+        roster_plan = " ".join(
+            str(r[-1])
+            for r in conn.execute(
+                text(
+                    "EXPLAIN QUERY PLAN SELECT student_id FROM memberships "
+                    "WHERE class_id = 1 ORDER BY joined_at ASC, id ASC LIMIT 25"
+                )
+            ).all()
+        )
+        assert "ix_memberships_class_joined" in roster_plan
+
+
+def test_non_code_integrity_error_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy.exc import IntegrityError
+    from backend.routers.classes import _is_unique_join_code_violation
+
+    fk_exc = IntegrityError("INSERT", {}, Exception("FOREIGN KEY constraint failed"))
+    chk_exc = IntegrityError("INSERT", {}, Exception("CHECK constraint failed: ck_classes_max_students"))
+    code_exc = IntegrityError("INSERT", {}, Exception("UNIQUE constraint failed: classes.join_code"))
+    assert _is_unique_join_code_violation(fk_exc) is False
+    assert _is_unique_join_code_violation(chk_exc) is False
+    assert _is_unique_join_code_violation(code_exc) is True
+
+    app, _settings, _db = _make_app(tmp_path, "non_code_err.db")
+    tc = TestClient(app, raise_server_exceptions=False)
+    _register_user(tc, email="nc_t@school.edu", role="teacher", name="T")
+
+    calls = 0
+
+    def _boom_generate() -> str:
+        nonlocal calls
+        calls += 1
+        return "ARCNONCODE1"
+
+    monkeypatch.setattr("backend.routers.classes._generate_candidate_code", _boom_generate)
+    orig_commit = Session.commit if False else None
+    _ = orig_commit
+
+    from sqlalchemy.orm import Session as OrmSession
+
+    real_commit = OrmSession.commit
+    raise_next = True
+
+    def _fk_once(self):
+        nonlocal raise_next
+        if raise_next and any(isinstance(o, Class) for o in self.new):
+            raise_next = False
+            raise IntegrityError("INSERT", {}, Exception("FOREIGN KEY constraint failed"))
+        return real_commit(self)
+
+    monkeypatch.setattr(OrmSession, "commit", _fk_once)
+    resp = tc.post("/api/classes", json={"name": "FK Test", "maxStudents": 100})
+    assert resp.status_code == 500
+    assert calls == 1  # Immediately re-raised without 8 wasted retries
+
+
+def test_concurrent_auth_toctou_spoofed_xff_and_lru_eviction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _settings, _db = _make_app(
+        tmp_path,
+        "auth_toctou.db",
+        rate_limit_enabled=True,
+        rate_limit_auth_fail_per_min=3,
+        rate_limit_register_per_min=5,
+    )
+    tc = TestClient(app)
+    _register_user(tc, email="target@school.edu", role="student", name="Target")
+
+    verify_calls = 0
+    import backend.routers.auth as auth_mod
+
+    orig_verify = auth_mod.verify_password
+
+    def _counted_verify(pw: str, stored: str) -> bool:
+        nonlocal verify_calls
+        verify_calls += 1
+        return orig_verify(pw, stored)
+
+    monkeypatch.setattr(auth_mod, "verify_password", _counted_verify)
+
+    async def _burst_wrong_pw() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver", timeout=15.0
+        ) as ac:
+            resps = await asyncio.gather(
+                *[
+                    ac.post(
+                        "/api/auth/login",
+                        headers={"X-Forwarded-For": f"10.0.0.{i}"},
+                        json={"email": "target@school.edu", "password": "BadPassword!"},
+                    )
+                    for i in range(15)
+                ]
+            )
+            statuses = sorted(r.status_code for r in resps)
+            assert statuses.count(401) == 3
+            assert statuses.count(429) == 12
+
+    asyncio.run(_burst_wrong_pw())
+    assert verify_calls == 3  # Zero TOCTOU CPU bypass beyond limit=3
+
+    # Verify registration rate limit + LRU eviction cap on SlidingWindowRateLimiter
+    reg_statuses = [
+        tc.post(
+            "/api/auth/register",
+            json={
+                "name": f"R{i}",
+                "email": f"reg_rl_{i}@school.edu",
+                "password": "Password123!",
+                "role": "student",
+            },
+        ).status_code
+        for i in range(6)
+    ]
+    assert reg_statuses[-1] == 429
+
+    from backend.core.rate_limit import SlidingWindowRateLimiter
+
+    small = SlidingWindowRateLimiter(max_buckets=3)
+    for k in ("k1", "k2", "k3", "k4"):
+        small.record_and_check(k, limit=5)
+    assert small.bucket_count() == 3
+
+
+def test_concurrent_capacity_admin_and_code_regeneration_races(tmp_path: Path) -> None:
+    app, settings, _db = _make_app(tmp_path, "admin_races.db")
+    sf = get_session_factory(settings)
+    tc_teacher = TestClient(app)
+    _register_user(tc_teacher, email="race_t@school.edu", role="teacher", name="Race T")
+    cls = tc_teacher.post("/api/classes", json={"name": "कक्षा १० — गणित", "maxStudents": 100}).json()
+    assert cls["name"] == "कक्षा १० — गणित"
+
+    # Invalid capacities & whitespace name checks
+    assert tc_teacher.post("/api/classes", json={"name": "   ", "maxStudents": 100}).status_code == 422
+    for bad_cap in (99, 101, 150, 999, 1001, 0, -100, 100.5, None):
+        assert tc_teacher.post("/api/classes", json={"name": "Bad", "maxStudents": bad_cap}).status_code == 422
+
+    # Concurrent code regeneration while 20 students attempt to join with old code
+    from backend.core.security import generate_session_token, hash_password, hash_session_token
+    from datetime import datetime, timedelta, timezone
+    from database.models import Session as DbSession
+
+    expires = datetime.now(timezone.utc) + timedelta(hours=4)
+    tokens: list[str] = []
+    with sf() as db:
+        pw_h = hash_password("Pass123!")
+        students = [
+            User(email=f"race_s_{i}@school.edu", password_hash=pw_h, role="student", name=f"RS{i}")
+            for i in range(25)
+        ]
+        db.add_all(students)
+        db.flush()
+        for u in students:
+            raw = generate_session_token()
+            db.add(DbSession(user_id=u.id, token_hash=hash_session_token(raw), expires_at=expires))
+            tokens.append(raw)
+        db.commit()
+
+    old_code = cls["code"]
+
+    async def _race_regen_and_join() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver", timeout=20.0
+        ) as ac:
+            # 1 student joins cleanly before regeneration
+            pre = await ac.post(
+                "/api/classes/join",
+                headers={"Cookie": f"axiomarc_session={tokens[0]}"},
+                json={"code": old_code},
+            )
+            assert pre.status_code == 200
+
+            teacher_ck = tc_teacher.cookies.get("axiomarc_session")
+            regen_task = ac.post(
+                f"/api/classes/{cls['id']}/regenerate-code",
+                headers={"Cookie": f"axiomarc_session={teacher_ck}"},
+                json={"confirm": True},
+            )
+            join_tasks = [
+                ac.post(
+                    "/api/classes/join",
+                    headers={"Cookie": f"axiomarc_session={tokens[i]}"},
+                    json={"code": old_code},
+                )
+                for i in range(1, 20)
+            ]
+            all_resps = await asyncio.gather(regen_task, *join_tasks)
+            regen_r = all_resps[0]
+            assert regen_r.status_code == 200
+            new_code = regen_r.json()["code"]
+            assert new_code != old_code
+
+            # After regeneration, old code always 404s and student 0 retains access
+            post_old = await ac.post(
+                "/api/classes/join",
+                headers={"Cookie": f"axiomarc_session={tokens[21]}"},
+                json={"code": old_code},
+            )
+            assert post_old.status_code == 404
+            post_new = await ac.post(
+                "/api/classes/join",
+                headers={"Cookie": f"axiomarc_session={tokens[21]}"},
+                json={"code": new_code},
+            )
+            assert post_new.status_code == 200
+            s0_classes = await ac.get(
+                "/api/classes",
+                headers={"Cookie": f"axiomarc_session={tokens[0]}"},
+            )
+            assert any(r["id"] == cls["id"] for r in s0_classes.json()["rooms"])
+
+    asyncio.run(_race_regen_and_join())

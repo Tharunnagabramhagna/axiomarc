@@ -11,12 +11,12 @@
   - `classes.max_students INTEGER NOT NULL DEFAULT 100` with `CHECK (max_students IN (100,200,...,1000))`.
   - `classes.enrollment_open BOOLEAN NOT NULL DEFAULT true`.
   - `classes.request_id VARCHAR(64)` with `UNIQUE (teacher_id, request_id)` for retry-safe class creation.
-  - `memberships`: `UNIQUE (class_id, student_id)` + `ix_memberships_student_id`.
+  - `memberships`: `UNIQUE (class_id, student_id)`, `ix_memberships_student_id`, and `ix_memberships_class_joined` (`class_id, joined_at, id`).
   - `sessions`: `ix_sessions_expires_at` alongside unique `token_hash`.
-- **Alembic migration (`3b9c1d2e3f4a`)**:
-  - Audits existing `classes` joined with `COUNT(memberships.id)` prior to adding `ck_classes_max_students`.
-  - Preserves all memberships: upsizes classes with `101..1000` existing students to `ceil(enrolled / 100) * 100`.
-  - **Blocks upgrade safely (`RuntimeError`)** if any legacy class exceeds `1,000` enrolled students, ensuring memberships are never deleted silently.
+- **Alembic migrations**:
+  - `3b9c1d2e3f4a`: Audits existing `classes` joined with `COUNT(memberships.id)` prior to adding `ck_classes_max_students`, upsizes `101..1000` rooms safely, and blocks with `RuntimeError` if `enrolled > 1000`.
+  - `4c1d2e3f4a5b`: Canonicalizes legacy `classes.join_code` values (`UPPER(TRIM(...))`, blocking safely on canonical collision), adds `ix_memberships_class_joined`, and pairs with ORM `@validates("join_code")` so `get_class_by_join_code` uses the `ix_classes_join_code` B-tree index cleanly.
+  - **Single-run Cloud Run rollout**: Execute `alembic upgrade head` once in a dedicated Cloud Run Job (before shifting revision traffic), never inside concurrent web instance boot.
 
 ---
 
@@ -48,10 +48,11 @@
 
 ## 4. Rate Limiting & Resource Protection ([backend/core/rate_limit.py](../backend/core/rate_limit.py))
 
-- **Scope caveat**: Currently implemented as a **process-local** bounded sliding window (`MAX_BUCKETS = 50,000`). Multi-instance Cloud Run production requires shared edge/backing enforcement (Cloud Armor + Memorystore Redis).
-- **NAT-fair keying** (avoids locking out an entire school sharing one public IP):
-  - Failed `/auth/login`: keyed by `(normalized_email, peer_ip)` (`10/min`, `429 + Retry-After`).
-  - Failed `/classes/join`: keyed by `user:{student_id}` (`12/min`).
+- **Scope caveat**: Currently implemented as an **LRU-bounded process-local** sliding window (`_MAX_BUCKETS = 50,000` via `OrderedDict`). Multi-instance Cloud Run production requires shared edge/backing enforcement (Cloud Armor + Memorystore Redis).
+- **NAT-fair & anti-stuffing keying** (avoids locking out an entire school sharing one public IP while blocking distributed/concurrent bursts):
+  - Failed `/auth/login`: atomic `in_flight` slot reservation inside `SlidingWindowRateLimiter` blocks concurrent TOCTOU `scrypt` floods before `verify_password()` runs, across `(normalized_email, peer_ip)` (`10/min`), account-global `login_fail_acct:{email}` (`30/min`), and `login_fail_ip:{ip}` (`120/min`).
+  - Registration `/auth/register`: `register_ip:{peer_ip}` (`60/min`).
+  - Failed `/classes/join`: `join_fail:user:{student_id}` (`12/min`).
   - Class creation (`30/min`), math checks (`120/min`), Gemini extraction (`20/min`): keyed by `user:{id}`.
   - Bounded outbound Gemini concurrency via per-loop `asyncio.Semaphore(gemini_max_concurrency=8)` + SHA-256 byte cache (`_MAX_CACHE_ENTRIES=64`) on extraction only (never cross-user feedback caching).
 
@@ -107,5 +108,5 @@
 
 - **Local migrations**: `DATABASE_URL="sqlite:///./local.db" alembic upgrade head`
 - **PostgreSQL migrations & verification**: `set TEST_POSTGRES_URL=postgresql+psycopg://...` and run `alembic upgrade head` + `pytest backend/tests tests/test_full_stack_integration.py database/tests`
-- **Load test command**: `.venv\Scripts\python.exe tests/load/load_test.py --stages 10,50,100,250 --rounds-per-vu 3 --soak-seconds 6`
+- **Load test command**: `.venv\Scripts\python.exe tests/load/load_test.py --stages 10,50,100,250 --rounds-per-vu 3 --soak-seconds 45 --mode closed` (enforces `high_contention_join` DB membership invariant and rejects non-localhost targets unless `--allow-remote-target` is set).
 - **Monitoring / Alerting**: Alert on `http_5xx_rate > 0.1%`, `db_pool_timeout`, `event=class_code_generation_failed`, `event=capacity_rejected` spikes, `gemini_quota_exceeded`, and WAL/Postgres replication lag. Logs attach `X-Request-Id` and mask secrets, tokens, and student emails via `RedactingFilter`.

@@ -20,7 +20,9 @@ import random
 import statistics
 import sys
 import tempfile
+import threading
 import time
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import select
@@ -113,6 +115,22 @@ class WorkloadResult:
     health_p95_ms: float
     cpu_delta_s: float
     rss_mb: float
+    active_threads: int
+    rate_limit_buckets: int
+    db_invariant_ok: bool | None = None
+
+
+def _run_closed_or_burst(mode: str, vus: int, factory, rounds: int):
+    if mode == "burst":
+        return [factory(i // max(1, vus), i % vus) for i in range(vus * rounds)]
+
+    async def _worker(wid: int):
+        out = []
+        for rnd in range(rounds):
+            out.append(await factory(rnd, wid))
+        return out
+
+    return [_worker(w) for w in range(vus)]
 
 
 async def _measure_workload(
@@ -122,6 +140,7 @@ async def _measure_workload(
     coros: list,
     health_coro,
     expected_statuses: set[int],
+    db_invariant_ok: bool | None = None,
 ) -> WorkloadResult:
     health_times: list[float] = []
 
@@ -137,11 +156,18 @@ async def _measure_workload(
     poller = asyncio.create_task(_poll_health(stop))
     cpu0 = time.process_time()
     t_start = time.perf_counter()
-    results = await asyncio.gather(*coros, return_exceptions=True)
+    raw_results = await asyncio.gather(*coros, return_exceptions=True)
     duration_s = max(0.001, time.perf_counter() - t_start)
     cpu_delta_s = round(time.process_time() - cpu0, 3)
     stop.set()
     await poller
+
+    results = []
+    for item in raw_results:
+        if isinstance(item, list):
+            results.extend(item)
+        else:
+            results.append(item)
 
     latencies: list[float] = []
     ok_count = 0
@@ -178,10 +204,19 @@ async def _measure_workload(
         health_p95_ms=_percentile(health_times, 95),
         cpu_delta_s=cpu_delta_s,
         rss_mb=_current_rss_mb(),
+        active_threads=threading.active_count(),
+        rate_limit_buckets=get_rate_limiter().bucket_count(),
+        db_invariant_ok=db_invariant_ok,
     )
 
 
-async def run_suite(stages: list[int], rounds_per_vu: int, soak_seconds: int) -> dict[str, object]:
+async def run_suite(
+    stages: list[int],
+    rounds_per_vu: int,
+    soak_seconds: int,
+    *,
+    mode: str = "closed",
+) -> dict[str, object]:
     tmp_dir = tempfile.mkdtemp(prefix="axiomarc_load_")
     db_file = Path(tmp_dir) / "load.db"
     settings = Settings(
@@ -300,6 +335,22 @@ async def run_suite(stages: list[int], rounds_per_vu: int, soak_seconds: int) ->
             r = await ac.request(method, url, headers=hdrs, json=json_body)
             return r.status_code, (time.perf_counter() - t0) * 1000
 
+        # Untimed warmup to initialize SymPy/FastAPI caches before measuring percentiles
+        await asyncio.gather(
+            _timed("GET", "/api/classes", student_cookies[0]),
+            _timed(
+                "POST",
+                f"/api/attempts/{attempt_ids[0]}/check",
+                student_cookies[0],
+                {
+                    "request_id": "warmup-check-1",
+                    "lines": ["(x - 2)(x - 3) = 0", "x = 2 or x = 3"],
+                    "language": "en",
+                    "isFinal": True,
+                },
+            ),
+        )
+
         for vu in stages:
             # Create one fresh 100-seat join room per stage for high-contention enrollment
             join_resp = await ac.post(
@@ -308,117 +359,134 @@ async def run_suite(stages: list[int], rounds_per_vu: int, soak_seconds: int) ->
                 json={"name": f"Join Stage {vu}", "maxStudents": 100},
             )
             stage_code = join_resp.json()["code"]
+            stage_class_pub = join_resp.json()["id"]
 
             workloads = [
                 (
                     "read_classes",
-                    [
-                        _timed("GET", "/api/classes", student_cookies[i % vu])
-                        for i in range(vu * rounds_per_vu)
-                    ],
+                    _run_closed_or_burst(
+                        mode,
+                        vu,
+                        lambda rnd, w, _vu=vu: _timed("GET", "/api/classes", student_cookies[(w + rnd) % _vu]),
+                        rounds_per_vu,
+                    ),
                     set(),
                 ),
                 (
                     "create_class",
-                    [
-                        _timed(
+                    _run_closed_or_burst(
+                        mode,
+                        vu,
+                        lambda rnd, w, _vu=vu: _timed(
                             "POST",
                             "/api/classes",
-                            teacher_cookies[i % len(teacher_cookies)],
-                            {"name": f"Load Class {vu}-{i}", "maxStudents": 200},
-                        )
-                        for i in range(vu)
-                    ],
+                            teacher_cookies[(w + rnd) % len(teacher_cookies)],
+                            {"name": f"Load Class {_vu}-{rnd}-{w}", "maxStudents": 200},
+                        ),
+                        1,
+                    ),
                     set(),
                 ),
                 (
                     "high_contention_join",
-                    [
-                        _timed(
+                    _run_closed_or_burst(
+                        mode,
+                        vu,
+                        lambda _rnd, w, _code=stage_code: _timed(
                             "POST",
                             "/api/classes/join",
-                            student_cookies[i],
-                            {"code": stage_code},
-                        )
-                        for i in range(vu)
-                    ],
+                            student_cookies[w],
+                            {"code": _code},
+                        ),
+                        1,
+                    ),
                     {409},
                 ),
                 (
                     "auth_login",
-                    [
-                        _timed(
+                    _run_closed_or_burst(
+                        mode,
+                        min(vu, 50),
+                        lambda _rnd, w: _timed(
                             "POST",
                             "/api/auth/login",
                             None,
-                            {"email": student_emails[i], "password": "LoadPass123!"},
-                        )
-                        for i in range(min(vu, 50))
-                    ],
+                            {"email": student_emails[w], "password": "LoadPass123!"},
+                        ),
+                        1,
+                    ),
                     set(),
                 ),
                 (
                     "assignment_read",
-                    [
-                        _timed(
+                    _run_closed_or_burst(
+                        mode,
+                        vu,
+                        lambda rnd, w, _vu=vu: _timed(
                             "POST",
                             "/api/attempts/task",
-                            student_cookies[i % vu],
+                            student_cookies[(w + rnd) % _vu],
                             {"task": "load-assign-1:0"},
-                        )
-                        for i in range(vu * 2)
-                    ],
+                        ),
+                        2,
+                    ),
                     set(),
                 ),
                 (
                     "math_check",
-                    [
-                        _timed(
+                    _run_closed_or_burst(
+                        mode,
+                        min(vu, 60),
+                        lambda rnd, w, _vu=vu: _timed(
                             "POST",
-                            f"/api/attempts/{attempt_ids[i % vu]}/check",
-                            student_cookies[i % vu],
+                            f"/api/attempts/{attempt_ids[(w + rnd) % _vu]}/check",
+                            student_cookies[(w + rnd) % _vu],
                             {
-                                "request_id": f"ld-{vu}-{i}",
+                                "request_id": f"ld-{_vu}-{rnd}-{w}",
                                 "lines": ["(x - 2)(x - 3) = 0", "x = 2 or x = 3"],
                                 "language": "en",
                                 "isFinal": True,
                             },
-                        )
-                        for i in range(min(vu * 2, 120))
-                    ],
+                        ),
+                        2,
+                    ),
                     set(),
                 ),
                 (
                     "teacher_insights",
-                    [
-                        _timed(
+                    _run_closed_or_burst(
+                        mode,
+                        vu,
+                        lambda _rnd, _w: _timed(
                             "GET",
                             "/api/classes/load-room-1/insights?language=en",
                             teacher_cookies[0],
-                        )
-                        for _ in range(vu)
-                    ],
+                        ),
+                        1,
+                    ),
                     set(),
                 ),
                 (
                     "mixed_traffic",
-                    [
-                        (
-                            _timed("GET", "/api/classes", student_cookies[i % vu])
-                            if i % 4 != 0
+                    _run_closed_or_burst(
+                        mode,
+                        vu,
+                        lambda rnd, w, _vu=vu: (
+                            _timed("GET", "/api/classes", student_cookies[(w + rnd) % _vu])
+                            if (w + rnd) % 4 != 0
                             else _timed(
                                 "POST",
-                                f"/api/attempts/{attempt_ids[i % vu]}/check",
-                                student_cookies[i % vu],
+                                f"/api/attempts/{attempt_ids[(w + rnd) % _vu]}/check",
+                                student_cookies[(w + rnd) % _vu],
                                 {
-                                    "request_id": f"mix-{vu}-{i}",
+                                    "request_id": f"mix-{_vu}-{rnd}-{w}",
                                     "lines": ["(x - 2)(x - 3) = 0"],
                                     "language": "en",
                                 },
                             )
-                        )
-                        for i in range(vu * 2)
-                    ],
+                        ),
+                        2,
+                    ),
                     set(),
                 ),
             ]
@@ -427,11 +495,24 @@ async def run_suite(stages: list[int], rounds_per_vu: int, soak_seconds: int) ->
             for w_name, coros, exp_codes in workloads:
                 res = await _measure_workload(
                     name=w_name,
-                    vus=len(coros) if w_name == "auth_login" else vu,
+                    vus=min(vu, 50) if w_name == "auth_login" else (min(vu, 60) if w_name == "math_check" else vu),
                     coros=coros,
                     health_coro=_health,
                     expected_statuses=exp_codes,
                 )
+                if w_name == "high_contention_join":
+                    from sqlalchemy import func
+
+                    with sf() as db:
+                        stage_cid = db.scalar(select(Class.id).where(Class.public_id == stage_class_pub))
+                        enrolled_cnt = int(
+                            db.scalar(select(func.count(Membership.id)).where(Membership.class_id == stage_cid))
+                            or 0
+                        )
+                    expected_cap = min(vu, 100)
+                    res.db_invariant_ok = enrolled_cnt == expected_cap
+                    if not res.db_invariant_ok:
+                        stage_failed = True
                 report_rows.append(res.__dict__)
                 if res.unexpected_err_pct > 2.0:
                     stage_failed = True
@@ -445,6 +526,8 @@ async def run_suite(stages: list[int], rounds_per_vu: int, soak_seconds: int) ->
         soak_total = 0
         soak_end = time.perf_counter() + soak_seconds
         soak_rss_start = _current_rss_mb()
+        soak_threads_start = threading.active_count()
+        soak_cpu_start = time.process_time()
 
         async def _soak_worker(wid: int) -> None:
             nonlocal soak_errors, soak_total
@@ -475,24 +558,43 @@ async def run_suite(stages: list[int], rounds_per_vu: int, soak_seconds: int) ->
 
         await asyncio.gather(*[_soak_worker(w) for w in range(min(20, max_vu))])
         soak_latencies.sort()
+        soak_rss_end = _current_rss_mb()
         soak_summary = {
             "duration_s": soak_seconds,
             "workers": min(20, max_vu),
             "requests": soak_total,
+            "rps": round(soak_total / max(1, soak_seconds), 2),
             "unexpected_5xx": soak_errors,
             "p50_ms": round(statistics.median(soak_latencies), 2) if soak_latencies else 0.0,
             "p95_ms": _percentile(soak_latencies, 95),
+            "p99_ms": _percentile(soak_latencies, 99),
+            "cpu_delta_s": round(time.process_time() - soak_cpu_start, 3),
             "rss_start_mb": soak_rss_start,
-            "rss_end_mb": _current_rss_mb(),
+            "rss_end_mb": soak_rss_end,
+            "rss_delta_mb": round(soak_rss_end - soak_rss_start, 2),
+            "threads_start": soak_threads_start,
+            "threads_end": threading.active_count(),
+            "rate_limit_buckets": get_rate_limiter().bucket_count(),
         }
 
     _build_session_factory.cache_clear()
     get_rate_limiter().reset()
     return {
+        "mode": mode,
         "max_tested_vu": max_safe_vu,
         "workloads": report_rows,
         "soak": soak_summary,
     }
+
+
+def _validate_target_safety(target_url: str | None, allow_remote: bool) -> None:
+    if not target_url:
+        return
+    host = (urlsplit(target_url).hostname or "").lower()
+    if host not in {"127.0.0.1", "localhost", "::1"} and not allow_remote:
+        raise SystemExit(
+            f"Refusing to load-test non-local host '{host}' without explicit --allow-remote-target authorization."
+        )
 
 
 def main() -> None:
@@ -500,9 +602,13 @@ def main() -> None:
     parser.add_argument("--stages", default="10,50,100,250", help="Comma-separated VU stages")
     parser.add_argument("--rounds-per-vu", type=int, default=3)
     parser.add_argument("--soak-seconds", type=int, default=6)
+    parser.add_argument("--mode", choices=("closed", "burst"), default="closed")
+    parser.add_argument("--target-url", default=None, help="Optional explicit local test URL safeguard")
+    parser.add_argument("--allow-remote-target", action="store_true")
     args = parser.parse_args()
+    _validate_target_safety(args.target_url, args.allow_remote_target)
     stages = [int(x.strip()) for x in args.stages.split(",") if x.strip()]
-    summary = asyncio.run(run_suite(stages, args.rounds_per_vu, args.soak_seconds))
+    summary = asyncio.run(run_suite(stages, args.rounds_per_vu, args.soak_seconds, mode=args.mode))
     print(json.dumps(summary, indent=2))
 
 

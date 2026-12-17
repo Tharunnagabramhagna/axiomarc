@@ -1,5 +1,8 @@
 name: AxiomArc CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, fix/class-join-and-math-pipeline]
@@ -9,6 +12,7 @@ on:
 jobs:
   backend-and-migrations:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,8 +29,40 @@ jobs:
       - name: Run Python unit, database, security & integration tests
         run: pytest backend/tests tests/test_full_stack_integration.py database/tests
 
+  postgres-migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: axiomarc_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+      - name: Verify Alembic upgrade head on PostgreSQL 16
+        run: alembic upgrade head
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/axiomarc_ci
+
   frontend-quality-and-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: frontend
@@ -50,8 +86,9 @@ jobs:
           npm test
 
   live-e2e-smoke:
-    needs: [backend-and-migrations, frontend-quality-and-build]
+    needs: [backend-and-migrations, postgres-migrations, frontend-quality-and-build]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
