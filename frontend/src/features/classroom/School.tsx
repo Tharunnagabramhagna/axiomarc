@@ -377,11 +377,13 @@ function RosterDialog({
 }) {
   const { t } = useLocale()
   const [page, setPage] = useState(1)
+  const [search, setSearch] = useState('')
+  const trimmedSearch = search.trim()
   const pageSize = 20
   const roster = useQuery({
-    queryKey: ['roster', roomId, page],
+    queryKey: ['roster', roomId, page, trimmedSearch],
     queryFn: ({ signal }) =>
-      classroomApi.roster(roomId, page, pageSize, signal),
+      classroomApi.roster(roomId, page, pageSize, signal, trimmedSearch),
     staleTime: 0,
   })
   const totalPages = roster.data
@@ -390,6 +392,37 @@ function RosterDialog({
   return (
     <Dialog title={`${roomName} · ${t('Roster', 'छात्र सूची')}`} close={close}>
       <div className="flow">
+        <div className="row">
+          <input
+            type="search"
+            className="input"
+            value={search}
+            aria-label={t(
+              'Search students by name or email',
+              'नाम या ईमेल से छात्र खोजें',
+            )}
+            placeholder={t(
+              'Search students by name or email…',
+              'नाम या ईमेल से खोजें…',
+            )}
+            onChange={(e) => {
+              setSearch(e.target.value)
+              setPage(1)
+            }}
+          />
+          {search && (
+            <button
+              type="button"
+              className="btn secondary"
+              onClick={() => {
+                setSearch('')
+                setPage(1)
+              }}
+            >
+              {t('Clear', 'साफ़ करें')}
+            </button>
+          )}
+        </div>
         {roster.isPending ? (
           <Skeleton rows={4} height={28} />
         ) : roster.error ? (
@@ -400,10 +433,15 @@ function RosterDialog({
               {roster.data.studentCount} / {roster.data.maxStudents}{' '}
               {t('enrolled', 'जुड़े छात्र')} · {roster.data.remainingSeats}{' '}
               {t('remaining', 'शेष')}
+              {trimmedSearch
+                ? ` · ${roster.data.total} ${t('matching', 'मिलते छात्र')}`
+                : ''}
             </p>
             {roster.data.items.length === 0 ? (
               <p className="muted">
-                {t('No students enrolled yet.', 'अभी कोई छात्र नहीं जुड़ा है।')}
+                {trimmedSearch
+                  ? t('No matching students found.', 'कोई मिलता छात्र नहीं मिला।')
+                  : t('No students enrolled yet.', 'अभी कोई छात्र नहीं जुड़ा है।')}
               </p>
             ) : (
               <table className="roster-table">

@@ -259,6 +259,30 @@ def _domain_roots_from_complex(
     return sp.solveset(f, var, domain)
 
 
+def _fast_complex_roots(f: sp.Expr, var: sp.Symbol) -> sp.Set:
+    """Solve degree 1/2 polynomials directly before falling back to sp.solveset."""
+    if not _has_variable_radical(f, var):
+        try:
+            poly = sp.Poly(f, var)
+            deg = int(poly.total_degree())
+            if deg == 1:
+                a, b = poly.all_coeffs()
+                return sp.FiniteSet(sp.simplify(-b / a))
+            if deg == 2:
+                a, b, c = poly.all_coeffs()
+                disc = sp.simplify(b * b - 4 * a * c)
+                if disc == 0:
+                    return sp.FiniteSet(sp.simplify(-b / (2 * a)))
+                sq = sp.sqrt(disc)
+                return sp.FiniteSet(
+                    sp.simplify((-b - sq) / (2 * a)),
+                    sp.simplify((-b + sq) / (2 * a)),
+                )
+        except Exception:
+            pass
+    return sp.solveset(f, var, sp.S.Complexes)
+
+
 def _line_root_sets(
     parsed: ParsedLine,
     var: sp.Symbol | None,
@@ -290,7 +314,7 @@ def _line_root_sets(
                 else (sp.EmptySet, sp.EmptySet)
             )
         try:
-            c_set = sp.solveset(f, var, sp.S.Complexes)
+            c_set = _fast_complex_roots(f, var)
             d_set = _domain_roots_from_complex(c_set, f, var, domain)
             return (c_set, d_set)
         except Exception:
@@ -304,7 +328,7 @@ def _line_root_sets(
         try:
             for eq in parsed.equations:
                 f = sp.expand(eq.lhs - eq.rhs)
-                eq_c = sp.solveset(f, var, sp.S.Complexes)
+                eq_c = _fast_complex_roots(f, var)
                 c_sets.append(eq_c)
                 d_sets.append(_domain_roots_from_complex(eq_c, f, var, domain))
             return (sp.Union(*c_sets), sp.Union(*d_sets))

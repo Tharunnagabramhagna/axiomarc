@@ -6,7 +6,7 @@ import secrets
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Path, Query, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -555,10 +555,11 @@ def get_classroom_roster(
     class_id: str = Path(..., min_length=1, max_length=64),
     page: int = Query(default=1, ge=1, le=10000),
     pageSize: int = Query(default=25, ge=1, le=100),
+    q: str | None = Query(default=None, max_length=100),
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ) -> ClassRosterResponse:
-    """Return a paginated student roster strictly to the classroom's owning teacher."""
+    """Return a paginated, searchable student roster strictly to the classroom's owning teacher."""
     if user.role != "teacher":
         raise AppError(
             code="ROLE_FORBIDDEN",
@@ -580,17 +581,47 @@ def get_classroom_roster(
             status_code=status.HTTP_403_FORBIDDEN,
         )
 
-    total = int(
+    enrolled_total = int(
         db.scalar(
             select(func.count(Membership.id)).where(Membership.class_id == classroom.id)
         )
         or 0
     )
+    cleaned_q = (q or "").strip().lower()
+    base_where = [Membership.class_id == classroom.id]
+    if cleaned_q:
+        escaped_q = (
+            cleaned_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        like_pat = f"%{escaped_q}%"
+        search_pred = or_(
+            func.lower(User.name).like(like_pat, escape="\\"),
+            func.lower(User.email).like(like_pat, escape="\\"),
+        )
+        filtered_total = int(
+            db.scalar(
+                select(func.count(Membership.id))
+                .join(User, Membership.student_id == User.id)
+                .where(*base_where, search_pred)
+            )
+            or 0
+        )
+        rows_stmt = (
+            select(User.id, User.name, User.email, Membership.joined_at)
+            .join(Membership, Membership.student_id == User.id)
+            .where(*base_where, search_pred)
+        )
+    else:
+        filtered_total = enrolled_total
+        rows_stmt = (
+            select(User.id, User.name, User.email, Membership.joined_at)
+            .join(Membership, Membership.student_id == User.id)
+            .where(*base_where)
+        )
+
     offset = (page - 1) * pageSize
     rows = db.execute(
-        select(User.id, User.name, User.email, Membership.joined_at)
-        .join(Membership, Membership.student_id == User.id)
-        .where(Membership.class_id == classroom.id)
+        rows_stmt
         .order_by(Membership.joined_at.asc(), Membership.id.asc())
         .offset(offset)
         .limit(pageSize)
@@ -601,17 +632,17 @@ def get_classroom_roster(
         name=classroom.name,
         code=classroom.join_code,
         maxStudents=classroom.max_students,
-        studentCount=total,
-        remainingSeats=max(0, classroom.max_students - total),
+        studentCount=enrolled_total,
+        remainingSeats=max(0, classroom.max_students - enrolled_total),
         enrollmentOpen=classroom.enrollment_open,
         enrollmentStatus=_enrollment_status(
             enrollment_open=classroom.enrollment_open,
-            student_count=total,
+            student_count=enrolled_total,
             max_students=classroom.max_students,
         ),
         page=page,
         pageSize=pageSize,
-        total=total,
+        total=filtered_total,
         items=[
             ClassRosterStudent(
                 id=str(uid),

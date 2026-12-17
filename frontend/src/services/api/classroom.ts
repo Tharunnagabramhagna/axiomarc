@@ -69,18 +69,30 @@ export const classroomApi = {
     page: number,
     pageSize: number,
     signal?: AbortSignal,
-  ) =>
-    fixtureMode
-      ? scenario('roster', classRoster, { classId, page, pageSize }, signal)
-      : request(
-          '/api/classes/' +
-            encodeURIComponent(classId) +
-            `/students?page=${page}&pageSize=${pageSize}`,
-          'GET',
-          classRoster,
-          undefined,
-          signal,
-        ),
+    search?: string,
+  ) => {
+    const cleaned = search?.trim() ?? ''
+    if (fixtureMode) {
+      return scenario(
+        'roster',
+        classRoster,
+        { classId, page, pageSize, ...(cleaned ? { q: cleaned } : {}) },
+        signal,
+      )
+    }
+    const qs = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize),
+    })
+    if (cleaned) qs.set('q', cleaned)
+    return request(
+      '/api/classes/' + encodeURIComponent(classId) + `/students?${qs}`,
+      'GET',
+      classRoster,
+      undefined,
+      signal,
+    )
+  },
   join: async (code: string) => {
     if (fixtureMode) return scenario('join', z.string(), { code })
     const joined = await request('/api/classes/join', 'POST', classroom, {

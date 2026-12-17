@@ -166,16 +166,35 @@ export function createSchool() {
       return send(200, room)
     }
     if (route === 'POST /roster') {
-      const { classId, page, pageSize } = z
+      const { classId, page, pageSize, q } = z
         .object({
           classId: z.string(),
           page: z.number().int().min(1),
           pageSize: z.number().int().min(1),
+          q: z.string().optional(),
         })
         .parse(input)
       const room = rooms.find((r) => r.id === classId)
       if (!room) return send(404)
       const count = joined.has(room.id) ? 1 : 0
+      const baseItems = count
+        ? [
+            {
+              id: 'student-demo',
+              name: 'Demo Student',
+              email: 'student@example.test',
+              joinedAt: null,
+            },
+          ]
+        : []
+      const cleaned = q?.trim().toLowerCase() ?? ''
+      const matched = cleaned
+        ? baseItems.filter(
+            (item) =>
+              item.name.toLowerCase().includes(cleaned) ||
+              item.email.toLowerCase().includes(cleaned),
+          )
+        : baseItems
       return send(200, {
         classId: room.id,
         name: room.name,
@@ -187,17 +206,8 @@ export function createSchool() {
         enrollmentStatus: room.enrollmentStatus,
         page,
         pageSize,
-        total: count,
-        items: count
-          ? [
-              {
-                id: 'student-demo',
-                name: 'Demo Student',
-                email: 'student@example.test',
-                joinedAt: null,
-              },
-            ]
-          : [],
+        total: matched.length,
+        items: matched,
       })
     }
     if (route === 'POST /draft') {

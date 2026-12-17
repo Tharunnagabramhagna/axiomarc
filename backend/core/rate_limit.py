@@ -39,15 +39,28 @@ class SlidingWindowRateLimiter:
         ]
         for key in stale_keys:
             del self._buckets[key]
+        if len(self._buckets) < self._max_buckets:
+            return
+        # Prioritize evicting low-hit single-probe buckets before actively throttled buckets.
+        low_hit_keys = [
+            key
+            for key, dq in self._buckets.items()
+            if len(dq) <= 1 and self._in_flight.get(key, 0) == 0
+        ]
+        for key in low_hit_keys:
+            del self._buckets[key]
+            if len(self._buckets) < self._max_buckets:
+                return
         while len(self._buckets) >= self._max_buckets:
-            evicted = False
-            for candidate in list(self._buckets.keys()):
-                if self._in_flight.get(candidate, 0) == 0:
-                    del self._buckets[candidate]
-                    evicted = True
-                    break
-            if not evicted:
+            candidates = (
+                (len(dq), key)
+                for key, dq in self._buckets.items()
+                if self._in_flight.get(key, 0) == 0
+            )
+            victim = min(candidates, default=None)
+            if victim is None:
                 break
+            del self._buckets[victim[1]]
 
     def check_only(
         self,
