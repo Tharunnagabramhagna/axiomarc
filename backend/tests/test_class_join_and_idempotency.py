@@ -717,3 +717,142 @@ def test_csrf_origin_corrupt_image_constant_pow_and_lock_gc(
 
     gc.collect()
     assert len(repo._attempt_locks) == 0
+
+
+def test_residual_csrf_spoofed_headers_and_streaming_upload_limits(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "csrf_upload_stream.db"
+    settings = Settings(
+        app_env="production",
+        database_url=f"sqlite:///{db_file.as_posix()}",
+        cors_origins=["https://axiomarc.vercel.app"],
+    )
+    app = create_app(settings=settings)
+    client = TestClient(app, base_url="https://axiomarc.vercel.app")
+
+    # Login CSRF blocked before any cookie exists
+    login_csrf = client.post(
+        "/api/auth/login",
+        headers={"Origin": "https://evil.example"},
+        json={"email": "x@school.edu", "password": "Password123!"},
+    )
+    assert login_csrf.status_code == 403
+    assert login_csrf.json()["error"]["code"] == "CSRF_ORIGIN_MISMATCH"
+
+    # Spoofed Host / X-Forwarded-Host must NOT allow evil.example Origin
+    assert (
+        client.post(
+            "/api/auth/register",
+            headers={"Origin": "https://axiomarc.vercel.app"},
+            json={
+                "name": "Prod Teacher",
+                "email": "prod@school.edu",
+                "password": "TeacherPass1!",
+                "role": "teacher",
+            },
+        ).status_code
+        == 201
+    )
+    spoof_fwd = client.post(
+        "/api/classes",
+        headers={
+            "Origin": "https://evil.example",
+            "Host": "evil.example",
+            "X-Forwarded-Host": "evil.example",
+        },
+        json={"name": "Spoofed"},
+    )
+    assert spoof_fwd.status_code == 403
+    assert spoof_fwd.json()["error"]["code"] == "CSRF_ORIGIN_MISMATCH"
+
+    # Origin: null and cross-site Referer without Origin must fail
+    origin_null = client.post(
+        "/api/classes",
+        headers={"Origin": "null"},
+        json={"name": "NullOrigin"},
+    )
+    assert origin_null.status_code == 403
+
+    bad_referer = client.post(
+        "/api/classes",
+        headers={"Referer": "https://evil.example/form"},
+        json={"name": "BadReferer"},
+    )
+    assert bad_referer.status_code == 403
+
+    # Production cookie mutation with BOTH Origin and Referer missing must fail
+    missing_both = client.post("/api/classes", json={"name": "NoOriginNoReferer"})
+    assert missing_both.status_code == 403
+
+    # Missing Origin with valid production Referer succeeds
+    good_referer = client.post(
+        "/api/classes",
+        headers={"Referer": "https://axiomarc.vercel.app/classes"},
+        json={"name": "VercelClass"},
+    )
+    assert good_referer.status_code == 201
+
+    # HEIC is explicitly rejected (unvalidated decoder not present)
+    heic = client.post(
+        "/api/tutor/extract",
+        headers={"Origin": "https://axiomarc.vercel.app"},
+        files={"file": ("photo.heic", b"ftypheic", "image/heic")},
+    )
+    assert heic.status_code == 415
+    assert heic.json()["error"]["code"] == "UNSUPPORTED_MEDIA_TYPE"
+
+    # Multiple uploaded files or extra form fields are rejected
+    multi_file = client.post(
+        "/api/tutor/extract",
+        headers={"Origin": "https://axiomarc.vercel.app"},
+        files=[
+            ("file", ("a.png", b"\x89PNG\r\n\x1a\n", "image/png")),
+            ("extra", ("b.png", b"\x89PNG\r\n\x1a\n", "image/png")),
+        ],
+    )
+    assert multi_file.status_code == 400
+    assert multi_file.json()["error"]["code"] == "INVALID_UPLOAD"
+
+    # Oversized pixel dimensions rejected cleanly before calling Gemini
+    from io import BytesIO
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (10500, 10)).save(buf, format="PNG")
+    wide_img = client.post(
+        "/api/tutor/extract",
+        headers={"Origin": "https://axiomarc.vercel.app"},
+        files={"file": ("wide.png", buf.getvalue(), "image/png")},
+    )
+    assert wide_img.status_code == 413
+    assert wide_img.json()["error"]["code"] == "FILE_TOO_LARGE"
+
+    # Streaming chunked body > 11 MB WITHOUT Content-Length header rejected at ASGI layer
+    session_val = client.cookies.get("axiomarc_session") or ""
+
+    async def _chunked_stream_test() -> int:
+        import httpx
+
+        async def _chunks():
+            yield b'------b\r\nContent-Disposition: form-data; name="file"; filename="huge.png"\r\nContent-Type: image/png\r\n\r\n'
+            chunk = b"a" * (1024 * 1024)
+            for _ in range(12):
+                yield chunk
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://axiomarc.vercel.app",
+            cookies={"axiomarc_session": session_val},
+        ) as ac:
+            resp = await ac.post(
+                "/api/tutor/extract",
+                headers={
+                    "Origin": "https://axiomarc.vercel.app",
+                    "Content-Type": "multipart/form-data; boundary=----b",
+                },
+                content=_chunks(),
+            )
+            return resp.status_code
+
+    assert asyncio.run(_chunked_stream_test()) == 413
