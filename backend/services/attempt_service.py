@@ -261,6 +261,13 @@ class AttemptService:
                     status_code=status.HTTP_409_CONFLICT,
                 )
 
+        if record.status == "submitted":
+            raise AppError(
+                code="ATTEMPT_ALREADY_SUBMITTED",
+                message="Submitted attempts cannot be modified.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
         result = await asyncio.to_thread(
             verify_steps,
             payload.lines,
@@ -377,6 +384,12 @@ class AttemptService:
     async def reveal_attempt(self, attempt_id: str, actor_id: str) -> AttemptRevealResponse:
         """Explicitly reveal the final answer only when server-side unlock rules pass."""
         record = await self._get_owned_attempt(attempt_id, actor_id)
+        if record.status == "submitted":
+            raise AppError(
+                code="ATTEMPT_ALREADY_SUBMITTED",
+                message="Submitted attempts cannot be modified.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
         if record.confirmation_status != "confirmed":
             raise AppError(
                 code="CONFIRMATION_REQUIRED",

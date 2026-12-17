@@ -382,29 +382,40 @@ class DatabaseAttemptRepository:
             return _db_to_record(db, row)
 
     async def save_attempt(self, record: AttemptRecord) -> AttemptRecord:
-        with self._session_factory() as db:
-            row = _resolve_attempt(db, record.id)
-            if row is None:
-                raise AppError(
-                    code="ATTEMPT_NOT_FOUND",
-                    message="Attempt not found.",
-                    status_code=status.HTTP_404_NOT_FOUND,
-                )
-            if (
-                record.expected_version is not None
-                and row.version != record.expected_version
-            ):
-                raise AppError(
-                    code="VERSION_CONFLICT",
-                    message="This attempt changed. Reopen it before saving again.",
-                    status_code=status.HTTP_409_CONFLICT,
-                )
+        async with self._lock_for(record.id):
+            with self._session_factory() as db:
+                try:
+                    if (
+                        db.bind is not None
+                        and db.bind.dialect.name == "sqlite"
+                        and not db.in_transaction()
+                    ):
+                        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+                    row = _resolve_attempt(db, record.id, for_update=True)
+                    if row is None:
+                        raise AppError(
+                            code="ATTEMPT_NOT_FOUND",
+                            message="Attempt not found.",
+                            status_code=status.HTTP_404_NOT_FOUND,
+                        )
+                    if (
+                        record.expected_version is not None
+                        and row.version != record.expected_version
+                    ):
+                        raise AppError(
+                            code="VERSION_CONFLICT",
+                            message="This attempt changed. Reopen it before saving again.",
+                            status_code=status.HTTP_409_CONFLICT,
+                        )
 
-            _apply_record_to_row(row, record)
+                    _apply_record_to_row(row, record)
 
-            db.commit()
-            db.refresh(row)
-            return _db_to_record(db, row)
+                    db.commit()
+                    db.refresh(row)
+                    return _db_to_record(db, row)
+                except Exception:
+                    db.rollback()
+                    raise
 
     def _resolve_owned_for_write(
         self, db: Session, attempt_id: str, owner_id: str
@@ -437,6 +448,12 @@ class DatabaseAttemptRepository:
             with self._session_factory() as db:
                 try:
                     row = self._resolve_owned_for_write(db, attempt_id, owner_id)
+                    if row.status in ("submitted", "completed"):
+                        raise AppError(
+                            code="ATTEMPT_ALREADY_SUBMITTED",
+                            message="Submitted attempts cannot be modified.",
+                            status_code=status.HTTP_409_CONFLICT,
+                        )
                     if row.confirmation_status != "confirmed":
                         raise AppError(
                             code="CONFIRMATION_REQUIRED",
@@ -549,6 +566,13 @@ class DatabaseAttemptRepository:
                                 message="This request_id was already used with a different check payload.",
                                 status_code=status.HTTP_409_CONFLICT,
                             )
+
+                    if row.status in ("submitted", "completed"):
+                        raise AppError(
+                            code="ATTEMPT_ALREADY_SUBMITTED",
+                            message="Submitted attempts cannot be modified.",
+                            status_code=status.HTTP_409_CONFLICT,
+                        )
 
                     lines_to_store = list(
                         checked_lines if checked_lines is not None else record.confirmed_lines

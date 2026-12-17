@@ -50,7 +50,7 @@ class InMemoryAttemptRepository:
         record = self._records.get(attempt_id)
         return deepcopy(record) if record is not None else None
 
-    async def save_attempt(self, record: AttemptRecord) -> AttemptRecord:
+    def _save_attempt_unlocked(self, record: AttemptRecord) -> AttemptRecord:
         existing = self._records.get(record.id)
         if (
             existing is not None
@@ -72,6 +72,10 @@ class InMemoryAttemptRepository:
         saved.bump_version = False
         self._records[saved.id] = saved
         return deepcopy(saved)
+
+    async def save_attempt(self, record: AttemptRecord) -> AttemptRecord:
+        async with self._lock_for(record.id):
+            return self._save_attempt_unlocked(record)
 
     def _get_owned_in_memory(self, attempt_id: str, owner_id: str) -> AttemptRecord:
         from fastapi import status
@@ -101,6 +105,12 @@ class InMemoryAttemptRepository:
 
         async with self._lock_for(attempt_id):
             existing = self._get_owned_in_memory(attempt_id, owner_id)
+            if existing.status == "submitted":
+                raise AppError(
+                    code="ATTEMPT_ALREADY_SUBMITTED",
+                    message="Submitted attempts cannot be modified.",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
             if existing.confirmation_status != "confirmed":
                 raise AppError(
                     code="CONFIRMATION_REQUIRED",
@@ -174,6 +184,15 @@ class InMemoryAttemptRepository:
                     )
 
             fresh = deepcopy(self._records.get(record.id) or record)
+            if fresh.status == "submitted":
+                from fastapi import status
+                from backend.core.errors import AppError
+
+                raise AppError(
+                    code="ATTEMPT_ALREADY_SUBMITTED",
+                    message="Submitted attempts cannot be modified.",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
             lines_to_store = list(checked_lines if checked_lines is not None else record.confirmed_lines)
             fresh.confirmed_lines = lines_to_store
             fresh.language = record.language
@@ -208,7 +227,7 @@ class InMemoryAttemptRepository:
             committed_response["hintLadderCompleted"] = fresh.hint_progress >= hint_ladder_length
             committed_response["answerLocked"] = fresh.answer_locked
 
-            await self.save_attempt(fresh)
+            self._save_attempt_unlocked(fresh)
             if request_id is not None:
                 self._idempotent_checks[(record.id, request_id)] = StoredIdempotentCheck(
                     request_id=request_id,
