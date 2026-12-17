@@ -616,4 +616,13 @@ test('live browser request_id lifecycle: retry reuse, edit rotation, and double-
   await expect(page.locator('.wrong')).toContainText('Revisit line 1')
   expect(sentIds.length).toBe(5)
   expect(sentIds[4]).toBe(sentIds[2])
+
+  // Topbar language switch persists across page reload via PATCH /api/me
+  const langSave = page.waitForResponse(
+    (r) => r.url().endsWith('/api/me') && r.request().method() === 'PATCH',
+  )
+  await page.locator('.language select').selectOption('hi')
+  expect((await langSave).status()).toBe(200)
+  await page.reload()
+  await expect(page.locator('.language select')).toHaveValue('hi')
 })

@@ -2,12 +2,15 @@
 
 import asyncio
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 from typing import Any
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import create_engine, func, inspect, select
 
 from backend.core.config import Settings
 from backend.dependencies import get_session_factory, get_tutor_service
@@ -19,6 +22,7 @@ from backend.schemas.attempts import (
 )
 from backend.services.attempt_service import AttemptService
 from backend.services.database_repository import DatabaseAttemptRepository
+from backend.services.math_verifier import verify_steps
 from backend.services.tutor_service import TutorService, _contains_leaked_answer
 from database.connection import normalize_database_url
 from database.models import Membership, StepCheck
@@ -441,3 +445,143 @@ def test_leak_guard_rejects_equivalent_expressions_unicode_and_indirect_disclosu
     assert normalize_database_url("postgres://user:pass@host/db").startswith(
         "postgresql+psycopg://"
     )
+
+
+def test_security_object_isolation_extract_auth_and_complexity_bounds(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "security_isolation.db"
+    settings = Settings(
+        app_env="development",
+        database_url=f"sqlite:///{db_file.as_posix()}",
+        cors_origins=["http://localhost:5173"],
+    )
+    app = create_app(settings=settings)
+    t1 = TestClient(app)
+    t2 = TestClient(app)
+    s1 = TestClient(app)
+    anon = TestClient(app)
+
+    # Unauthenticated /api/tutor/extract must be rejected in non-test environments
+    unauth_ext = anon.post(
+        "/api/tutor/extract",
+        files={"file": ("tiny.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+    )
+    assert unauth_ext.status_code == 401
+    assert unauth_ext.json()["error"]["code"] == "UNAUTHORIZED"
+
+    # Register two teachers and one student
+    assert (
+        t1.post(
+            "/api/auth/register",
+            json={
+                "name": "Teacher One",
+                "email": "t1-iso@school.edu",
+                "password": "TeacherPass1!",
+                "role": "teacher",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        t2.post(
+            "/api/auth/register",
+            json={
+                "name": "Teacher Two",
+                "email": "t2-iso@school.edu",
+                "password": "TeacherPass1!",
+                "role": "teacher",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        s1.post(
+            "/api/auth/register",
+            json={
+                "name": "Student One",
+                "email": "s1-iso@school.edu",
+                "password": "StudentPass1!",
+                "role": "student",
+            },
+        ).status_code
+        == 201
+    )
+
+    # Oversized upload (>10 MB) returns 413 FILE_TOO_LARGE
+    too_big = s1.post(
+        "/api/tutor/extract",
+        files={"file": ("huge.png", b"x" * (10 * 1024 * 1024 + 128), "image/png")},
+    )
+    assert too_big.status_code == 413
+    assert too_big.json()["error"]["code"] == "FILE_TOO_LARGE"
+
+    # Teacher 1 creates class & draft assignment; Teacher 2 cannot modify, publish, or inspect it
+    room = t1.post("/api/classes", json={"name": "Physics"}).json()
+    draft = t1.post(
+        "/api/assignments/draft",
+        json={
+            "id": "iso-assign-1",
+            "classId": room["id"],
+            "title": "Week 1",
+            "questions": ["2x+3=11"],
+            "published": False,
+            "version": 0,
+        },
+    )
+    assert draft.status_code == 200
+
+    assert (
+        t2.post(
+            "/api/assignments/draft",
+            json={
+                "id": "iso-assign-1",
+                "classId": room["id"],
+                "title": "Hijacked",
+                "questions": ["x=1"],
+                "published": False,
+                "version": 1,
+            },
+        ).status_code
+        == 403
+    )
+    assert (
+        t2.post("/api/assignments/iso-assign-1/publish", json={"version": 1}).status_code
+        == 403
+    )
+    assert t2.get(f"/api/classes/{room['id']}/insights").status_code == 403
+
+    # Deeply nested power AST is rejected immediately without expensive SymPy expansion
+    nested_res = verify_steps(["((((x+1)^6)^6)^6)^6 = 0"])
+    assert nested_res.status == "unverified"
+    assert nested_res.verification == "unverified"
+
+
+def test_alembic_upgrade_head_on_fresh_database_has_step_check_constraint(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "alembic_fresh.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+    repo_root = Path(__file__).resolve().parents[2]
+    env = dict(os.environ)
+    env["DATABASE_URL"] = db_url
+    proc = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+    engine = create_engine(db_url)
+    try:
+        insp = inspect(engine)
+        uniques = insp.get_unique_constraints("step_checks")
+        assert any(
+            set(uc.get("column_names", [])) == {"attempt_id", "request_id"}
+            for uc in uniques
+        )
+    finally:
+        engine.dispose()

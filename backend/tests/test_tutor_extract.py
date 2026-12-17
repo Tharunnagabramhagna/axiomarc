@@ -255,6 +255,7 @@ def test_extract_missing_api_key_returns_manual_fallback() -> None:
     service = TutorService(settings=settings)
     app = create_app(settings=settings)
     app.dependency_overrides[get_tutor_service] = lambda: service
+    app.dependency_overrides[get_attempt_repository] = lambda: InMemoryAttemptRepository()
     local_client = TestClient(app)
 
     image_bytes = _render_math_image(["2x + 3 = 11"])
