@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
+import re
 from typing import Literal, Protocol
 
 from backend.services.math_parser import normalize_math_line
@@ -53,13 +54,17 @@ class StoredIdempotentCheck:
 
 
 _FINAL_INCOMPLETE_MARKER = "__STATE__:final_incomplete"
+_OPERATOR_SPACE_RE = re.compile(r"\s*([=+\-*/^(),])\s*")
 
 
 def effective_line_signature(lines: list[str]) -> list[str]:
-    """Collapse consecutive repeated conclusions so boxed repeats don't count as new attempts."""
+    """Collapse consecutive repeated conclusions and operator spacing quirks."""
     signature: list[str] = []
     for idx, raw in enumerate(lines, start=1):
-        norm = normalize_math_line(raw, line_number=idx).normalized_text
+        norm = _OPERATOR_SPACE_RE.sub(
+            r"\1",
+            normalize_math_line(raw, line_number=idx).normalized_text,
+        )
         if signature and norm == signature[-1]:
             continue
         signature.append(norm)
@@ -110,6 +115,18 @@ class AttemptRepository(Protocol):
 
     async def save_attempt(self, record: AttemptRecord) -> AttemptRecord:
         """Persist updates to an existing attempt record."""
+        ...
+
+    async def unlock_attempt_if_eligible(
+        self, attempt_id: str, owner_id: str, *, hint_ladder_length: int = 3
+    ) -> AttemptRecord:
+        """Atomically unlock an eligible owned attempt without clobbering concurrent checks."""
+        ...
+
+    async def submit_attempt_atomic(
+        self, attempt_id: str, owner_id: str
+    ) -> AttemptRecord:
+        """Atomically mark an owned attempt submitted without clobbering concurrent checks."""
         ...
 
     async def get_idempotent_check(

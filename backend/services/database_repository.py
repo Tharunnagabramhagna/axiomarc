@@ -406,6 +406,81 @@ class DatabaseAttemptRepository:
             db.refresh(row)
             return _db_to_record(db, row)
 
+    def _resolve_owned_for_write(
+        self, db: Session, attempt_id: str, owner_id: str
+    ) -> Attempt:
+        if (
+            db.bind is not None
+            and db.bind.dialect.name == "sqlite"
+            and not db.in_transaction()
+        ):
+            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        row = _resolve_attempt(db, attempt_id, for_update=True)
+        if row is None:
+            raise AppError(
+                code="ATTEMPT_NOT_FOUND",
+                message="Attempt not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if str(row.student_id) != owner_id:
+            raise AppError(
+                code="FORBIDDEN",
+                message="You do not have permission to access this attempt.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        return row
+
+    async def unlock_attempt_if_eligible(
+        self, attempt_id: str, owner_id: str, *, hint_ladder_length: int = 3
+    ) -> AttemptRecord:
+        async with self._lock_for(attempt_id):
+            with self._session_factory() as db:
+                try:
+                    row = self._resolve_owned_for_write(db, attempt_id, owner_id)
+                    if row.confirmation_status != "confirmed":
+                        raise AppError(
+                            code="CONFIRMATION_REQUIRED",
+                            message="Confirm the problem before requesting a reveal.",
+                            status_code=status.HTTP_409_CONFLICT,
+                        )
+                    eligible = (row.attempt_count >= 3) or (
+                        row.hint_progress >= hint_ladder_length
+                    )
+                    if eligible and row.answer_locked:
+                        row.answer_locked = False
+                        row.updated_at = utc_now()
+                        db.commit()
+                        db.refresh(row)
+                    return _db_to_record(db, row)
+                except Exception:
+                    db.rollback()
+                    raise
+
+    async def submit_attempt_atomic(
+        self, attempt_id: str, owner_id: str
+    ) -> AttemptRecord:
+        async with self._lock_for(attempt_id):
+            with self._session_factory() as db:
+                try:
+                    row = self._resolve_owned_for_write(db, attempt_id, owner_id)
+                    if row.status in ("submitted", "completed"):
+                        raise AppError(
+                            code="ATTEMPT_ALREADY_SUBMITTED",
+                            message="Attempt has already been submitted.",
+                            status_code=status.HTTP_409_CONFLICT,
+                        )
+                    now = utc_now()
+                    row.status = "submitted"
+                    row.submitted_at = now
+                    row.updated_at = now
+                    row.version += 1
+                    db.commit()
+                    db.refresh(row)
+                    return _db_to_record(db, row)
+                except Exception:
+                    db.rollback()
+                    raise
+
     async def get_idempotent_check(
         self, attempt_id: str, request_id: str
     ) -> StoredIdempotentCheck | None:

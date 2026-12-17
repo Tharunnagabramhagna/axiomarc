@@ -73,6 +73,69 @@ class InMemoryAttemptRepository:
         self._records[saved.id] = saved
         return deepcopy(saved)
 
+    def _get_owned_in_memory(self, attempt_id: str, owner_id: str) -> AttemptRecord:
+        from fastapi import status
+        from backend.core.errors import AppError
+
+        existing = self._records.get(attempt_id)
+        if existing is None:
+            raise AppError(
+                code="ATTEMPT_NOT_FOUND",
+                message="Attempt not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if existing.owner_id != owner_id:
+            raise AppError(
+                code="FORBIDDEN",
+                message="You do not have permission to access this attempt.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        return existing
+
+    async def unlock_attempt_if_eligible(
+        self, attempt_id: str, owner_id: str, *, hint_ladder_length: int = 3
+    ) -> AttemptRecord:
+        from datetime import datetime, timezone
+        from fastapi import status
+        from backend.core.errors import AppError
+
+        async with self._lock_for(attempt_id):
+            existing = self._get_owned_in_memory(attempt_id, owner_id)
+            if existing.confirmation_status != "confirmed":
+                raise AppError(
+                    code="CONFIRMATION_REQUIRED",
+                    message="Confirm the problem before requesting a reveal.",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
+            if (
+                existing.attempt_count >= 3 or existing.hint_progress >= hint_ladder_length
+            ) and existing.answer_locked:
+                existing.answer_locked = False
+                existing.updated_at = datetime.now(timezone.utc)
+            return deepcopy(existing)
+
+    async def submit_attempt_atomic(
+        self, attempt_id: str, owner_id: str
+    ) -> AttemptRecord:
+        from datetime import datetime, timezone
+        from fastapi import status
+        from backend.core.errors import AppError
+
+        async with self._lock_for(attempt_id):
+            existing = self._get_owned_in_memory(attempt_id, owner_id)
+            if existing.status == "submitted":
+                raise AppError(
+                    code="ATTEMPT_ALREADY_SUBMITTED",
+                    message="Attempt has already been submitted.",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
+            now = datetime.now(timezone.utc)
+            existing.status = "submitted"
+            existing.submitted_at = now
+            existing.updated_at = now
+            existing.version += 1
+            return deepcopy(existing)
+
     async def get_idempotent_check(
         self, attempt_id: str, request_id: str
     ) -> StoredIdempotentCheck | None:

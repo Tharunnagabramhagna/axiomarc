@@ -404,9 +404,32 @@ class AttemptService:
             + ([record.confirmed_problem_text] if record.confirmed_problem_text else []),
             record.confirmed_lines,
         )
-        record.answer_locked = False
-        record.updated_at = _utcnow()
-        saved = await self._repo.save_attempt(record)
+        saved = await self._repo.unlock_attempt_if_eligible(
+            record.id,
+            actor_id,
+            hint_ladder_length=HINT_LADDER_LENGTH,
+        )
+        if saved.answer_locked:
+            return AttemptRevealResponse(
+                attemptId=saved.id,
+                answerLocked=True,
+                finalAnswer=None,
+                reason=(
+                    "Answer is locked until you complete 3 genuine attempts "
+                    "or finish the 3-step hint ladder."
+                ),
+            )
+        if (
+            saved.confirmed_equations != record.confirmed_equations
+            or saved.confirmed_problem_text != record.confirmed_problem_text
+            or saved.confirmed_lines != record.confirmed_lines
+        ):
+            final_answer = await asyncio.to_thread(
+                solve_confirmed_final_answer,
+                list(saved.confirmed_equations)
+                + ([saved.confirmed_problem_text] if saved.confirmed_problem_text else []),
+                saved.confirmed_lines,
+            )
 
         return AttemptRevealResponse(
             attemptId=saved.id,
@@ -420,24 +443,12 @@ class AttemptService:
         )
 
     async def submit_attempt(self, attempt_id: str, actor_id: str) -> AttemptSubmitResponse:
-        """Finalize an owned attempt submission."""
-        record = await self._get_owned_attempt(attempt_id, actor_id)
-        if record.status == "submitted":
-            raise AppError(
-                code="ATTEMPT_ALREADY_SUBMITTED",
-                message="Attempt has already been submitted.",
-                status_code=status.HTTP_409_CONFLICT,
-            )
-        now = _utcnow()
-        record.status = "submitted"
-        record.submitted_at = now
-        record.updated_at = now
-        record.bump_version = True
-        saved = await self._repo.save_attempt(record)
+        """Finalize an owned attempt submission atomically."""
+        saved = await self._repo.submit_attempt_atomic(attempt_id, actor_id)
         return AttemptSubmitResponse(
             attemptId=saved.id,
             status="submitted",
-            submittedAt=now,
+            submittedAt=saved.submitted_at or _utcnow(),
             version=saved.version,
         )
 
