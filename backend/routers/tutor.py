@@ -9,8 +9,15 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 from starlette.requests import ClientDisconnect
 
+from backend.core.config import Settings
 from backend.core.errors import AppError
-from backend.dependencies import UserContext, get_current_user, get_tutor_service
+from backend.core.rate_limit import enforce_rate_limit
+from backend.dependencies import (
+    UserContext,
+    get_app_settings,
+    get_current_user,
+    get_tutor_service,
+)
 from backend.schemas.tutor import TutorExtractResponse
 from backend.services.tutor_service import TutorService
 
@@ -61,10 +68,17 @@ def _validate_image_content(image_bytes: bytes) -> None:
 @router.post("/extract", response_model=TutorExtractResponse)
 async def extract_problem(
     request: Request,
-    _user: UserContext = Depends(get_current_user),
+    user: UserContext = Depends(get_current_user),
+    settings: Settings = Depends(get_app_settings),
     service: TutorService = Depends(get_tutor_service),
 ) -> TutorExtractResponse:
     """Accept one uploaded image with bounded multipart parsing and return extracted steps."""
+    enforce_rate_limit(
+        settings=settings,
+        key=f"extract:user:{user.user_id}",
+        limit=settings.rate_limit_extract_per_min,
+        message="Too many image extraction requests. Wait a moment or type steps manually.",
+    )
     try:
         async with request.form(
             max_files=1,

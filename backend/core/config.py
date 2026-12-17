@@ -38,12 +38,25 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: float = 35.0
     gemini_grounded_hints: bool = False
+    gemini_max_concurrency: int = 8
 
-    # Database & session settings
+    # Database & bounded connection-pool settings
     database_url: str | None = None
+    db_pool_size: int = 10
+    db_max_overflow: int = 10
+    db_pool_timeout: int = 30
+    db_pool_recycle: int = 300
     session_cookie_name: str = "axiomarc_session"
     session_ttl_hours: int = 24
     teacher_invite_code: SecretStr | None = None
+
+    # Per-process sliding-window rate limits (production multi-instance deploys enforce via Cloud Armor / Redis)
+    rate_limit_enabled: bool = True
+    rate_limit_auth_fail_per_min: int = 10
+    rate_limit_join_fail_per_min: int = 12
+    rate_limit_class_create_per_min: int = 30
+    rate_limit_math_check_per_min: int = 120
+    rate_limit_extract_per_min: int = 20
 
     def resolved_database_url(self, default_url: str) -> str:
         """Return configured database URL, isolating test runs in-memory by default."""

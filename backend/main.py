@@ -4,8 +4,10 @@ from http.cookies import SimpleCookie
 import json
 import logging
 from pathlib import Path
+import re
 import time
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,7 +17,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from backend.core.config import Settings, get_settings
 from backend.core.errors import register_exception_handlers
-from backend.core.logging import configure_logging
+from backend.core.logging import configure_logging, request_id_ctx
 from backend.dependencies import get_session_factory
 from backend.routers import attempts, auth, classes, health, history, insights, tutor
 
@@ -272,19 +274,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def log_requests(request: Request, call_next):
-        start = time.perf_counter()
-        response = await call_next(request)
-        if request.url.path.startswith("/api"):
-            response.headers.setdefault("Cache-Control", "no-store")
-        duration_ms = round((time.perf_counter() - start) * 1000, 2)
-        request_logger.info(
-            "%s %s -> %s (%.2fms)",
-            request.method,
-            request.url.path,
-            response.status_code,
-            duration_ms,
+        raw_req_id = (request.headers.get("x-request-id") or "").strip()
+        req_id = (
+            raw_req_id
+            if raw_req_id and re.fullmatch(r"[A-Za-z0-9\-_]{1,64}", raw_req_id)
+            else uuid4().hex[:16]
         )
-        return response
+        token = request_id_ctx.set(req_id)
+        start = time.perf_counter()
+        try:
+            response = await call_next(request)
+            if request.url.path.startswith("/api"):
+                response.headers.setdefault("Cache-Control", "no-store")
+            response.headers["X-Request-Id"] = req_id
+            duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            request_logger.info(
+                "%s %s -> %s (%.2fms)",
+                request.method,
+                request.url.path,
+                response.status_code,
+                duration_ms,
+            )
+            return response
+        finally:
+            request_id_ctx.reset(token)
 
     register_exception_handlers(application)
 

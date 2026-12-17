@@ -181,7 +181,18 @@ export default function TeacherOverview({ account }: { account: Account }) {
                       className="row spread wrap-actions list-item"
                     >
                       <div className="flow" style={{ gap: '4px' }}>
-                        <h3>{r.name}</h3>
+                        <div className="row" style={{ gap: '8px' }}>
+                          <h3>{r.name}</h3>
+                          <span
+                            className={`status-pill ${r.enrollmentStatus ?? 'open'}`}
+                          >
+                            {(r.enrollmentStatus ?? 'open') === 'full'
+                              ? t('Full', 'पूर्ण')
+                              : (r.enrollmentStatus ?? 'open') === 'paused'
+                                ? t('Paused', 'रुका हुआ')
+                                : t('Open', 'खुला')}
+                          </span>
+                        </div>
                         <span className="text-sm muted">
                           {r.code && (
                             <>
@@ -195,7 +206,14 @@ export default function TeacherOverview({ account }: { account: Account }) {
                           {typeof r.studentCount === 'number' && (
                             <>
                               {' '}
-                              · {r.studentCount} {t('students', 'छात्र')}
+                              · {r.studentCount}/{r.maxStudents ?? 100}{' '}
+                              {t('students', 'छात्र')} (
+                              {r.remainingSeats ??
+                                Math.max(
+                                  0,
+                                  (r.maxStudents ?? 100) - r.studentCount,
+                                )}{' '}
+                              {t('left', 'शेष')})
                             </>
                           )}
                         </span>

@@ -1201,6 +1201,12 @@ Please avoid including credentials, private student information, or other sensit
 
 ---
 
+## 📐 Architecture, Scalability & Classroom Administration Docs
+
+For full details on configurable classroom capacities (`100–1,000`), concurrency-safe unique join codes, atomic enrollment locking, Alembic migrations (`3b9c1d2e3f4a`), PostgreSQL connection budgeting, the 1,000,000-user workload model, and staged load testing, see [docs/SCALABILITY_AND_CLASSROOM_DESIGN.md](docs/SCALABILITY_AND_CLASSROOM_DESIGN.md), [tests/load/load_test.py](tests/load/load_test.py), and [.github/workflows/ci.yml](.github/workflows/ci.yml).
+
+---
+
 ## ❤️ Support the Project
 
 <div align="center">

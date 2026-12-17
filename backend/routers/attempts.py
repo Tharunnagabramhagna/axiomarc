@@ -4,9 +4,12 @@ from fastapi import APIRouter, Depends, Path, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.core.config import Settings
 from backend.core.errors import AppError
+from backend.core.rate_limit import enforce_rate_limit
 from backend.dependencies import (
     UserContext,
+    get_app_settings,
     get_attempt_service,
     get_current_user,
     get_db_session,
@@ -192,9 +195,16 @@ async def check_attempt(
     payload: AttemptCheckRequest,
     attempt_id: str = Path(..., min_length=1, max_length=128),
     user: UserContext = Depends(get_current_user),
+    settings: Settings = Depends(get_app_settings),
     service: AttemptService = Depends(get_attempt_service),
 ) -> AttemptCheckResponse:
     """Verify confirmed numbered steps without leaking locked answers."""
+    enforce_rate_limit(
+        settings=settings,
+        key=f"math_check:user:{user.user_id}",
+        limit=settings.rate_limit_math_check_per_min,
+        message="Too many step verification requests. Please pause briefly and try again.",
+    )
     return await service.check_attempt(attempt_id, user.user_id, payload)
 
 

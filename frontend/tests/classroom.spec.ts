@@ -104,6 +104,29 @@ test('teacher to student assignment lifecycle and history boundaries', async ({
   await page.locator('nav').getByText('Insights').click()
   await button(page, 'Year 10 B').click()
   await expect(page.getByText(/No class insights/)).toBeVisible()
+
+  await page.locator('nav').getByText('Classes').click()
+  await button(page, 'Create class').click()
+  const capDialog = page.getByRole('dialog')
+  await capDialog.getByRole('textbox').fill('Year 10 Honors')
+  await capDialog.getByRole('radio', { name: '300' }).click()
+  await expect(capDialog.getByRole('radio', { name: '300' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  )
+  await capDialog.getByRole('button', { name: 'Create class' }).click()
+  await expect(capDialog).toBeHidden()
+  await expect(page.getByText(/0 \/ 300/)).toBeVisible()
+  await page.getByLabel('Update capacity').selectOption('500')
+  await button(page, 'Save capacity').click()
+  await expect(page.getByText(/0 \/ 500/)).toBeVisible()
+  await button(page, 'Pause enrollment').click()
+  await expect(button(page, 'Reopen enrollment')).toBeVisible()
+  await button(page, 'Regenerate code').click()
+  await button(page, 'Confirm regeneration').click()
+  await page.getByRole('button', { name: /Student roster/ }).click()
+  await expect(page.getByText(/No students enrolled yet/)).toBeVisible()
+  await page.getByRole('button', { name: 'Close' }).click()
 })
 test('teacher insights respect suppression and class filters', async ({
   page,

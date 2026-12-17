@@ -9,6 +9,7 @@ import json
 import logging
 import re
 from typing import Any, Callable, Literal
+import weakref
 
 from google import genai
 from google.genai import types
@@ -331,6 +332,17 @@ class TutorService:
         self._settings = settings
         self._client_factory = client_factory or self._default_client_factory
         self._cache: OrderedDict[str, TutorExtractResponse] = OrderedDict()
+        self._semaphores: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, asyncio.Semaphore
+        ] = weakref.WeakKeyDictionary()
+
+    def _get_semaphore(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        sem = self._semaphores.get(loop)
+        if sem is None:
+            sem = asyncio.Semaphore(max(1, self._settings.gemini_max_concurrency))
+            self._semaphores[loop] = sem
+        return sem
 
     def _default_client_factory(self, api_key: str) -> genai.Client:
         timeout_ms = max(1000, int(self._settings.gemini_timeout_seconds * 1000))
@@ -427,10 +439,11 @@ class TutorService:
             mime_type = "image/jpeg"
 
         try:
-            raw_text = await asyncio.wait_for(
-                asyncio.to_thread(self._invoke_gemini_sync, image_bytes, mime_type),
-                timeout=self._settings.gemini_timeout_seconds,
-            )
+            async with self._get_semaphore():
+                raw_text = await asyncio.wait_for(
+                    asyncio.to_thread(self._invoke_gemini_sync, image_bytes, mime_type),
+                    timeout=self._settings.gemini_timeout_seconds,
+                )
         except (asyncio.TimeoutError, TimeoutError):
             logger.warning("Gemini extraction timed out.")
             return _unavailable_response("timeout")

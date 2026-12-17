@@ -9,7 +9,16 @@ import type { Send } from './study.ts'
 
 export function createSchool() {
   const rooms: Classroom[] = [
-    { id: 'maths', name: 'Class 10 · Mathematics', code: 'ARC101' },
+    {
+      id: 'maths',
+      name: 'Class 10 · Mathematics',
+      code: 'ARC101',
+      maxStudents: 100,
+      studentCount: 0,
+      remainingSeats: 100,
+      enrollmentOpen: true,
+      enrollmentStatus: 'open',
+    },
   ]
   const joined = new Set<string>()
   const assignments: Assignment[] = [
@@ -31,11 +40,34 @@ export function createSchool() {
   }
   function handle(route: string, input: unknown, teacher: boolean, send: Send) {
     if (route === 'GET /school') {
-      if (teacher) return send(200, { rooms, assignments })
+      if (teacher) {
+        return send(200, {
+          rooms: rooms.map((r) => {
+            const count = joined.has(r.id) ? 1 : 0
+            return {
+              ...r,
+              studentCount: count,
+              remainingSeats: Math.max(0, r.maxStudents - count),
+              enrollmentStatus: !r.enrollmentOpen
+                ? 'paused'
+                : count >= r.maxStudents
+                  ? 'full'
+                  : 'open',
+            }
+          }),
+          assignments,
+        })
+      }
       return send(200, {
         rooms: rooms
           .filter((r) => joined.has(r.id))
-          .map(({ id, name }) => ({ id, name })),
+          .map(({ id, name, maxStudents, enrollmentOpen }) => ({
+            id,
+            name,
+            maxStudents,
+            enrollmentOpen,
+            enrollmentStatus: enrollmentOpen ? 'open' : 'paused',
+          })),
         assignments: assignments.filter(
           (a) => joined.has(a.classId) && a.published,
         ),
@@ -68,15 +100,105 @@ export function createSchool() {
           },
         })
       }
+      if (!room.enrollmentOpen) {
+        return send(403, {
+          error: {
+            code: 'ENROLLMENT_PAUSED',
+            message: 'Enrollment is paused.',
+          },
+        })
+      }
       joined.add(room.id)
       return send(200, room.id)
     }
     if (!teacher) return send(403)
     if (route === 'POST /create') {
-      const { name } = z.object({ name: z.string().trim().min(1) }).parse(input)
+      const { name, maxStudents, enrollmentOpen } = z
+        .object({
+          name: z.string().trim().min(1),
+          maxStudents: z.number().int().min(100).max(1000).optional(),
+          enrollmentOpen: z.boolean().optional(),
+        })
+        .parse(input)
       const id = randomUUID()
-      rooms.push({ id, name, code: id.slice(0, 8).toUpperCase() })
+      const cap = maxStudents ?? 100
+      const open = enrollmentOpen ?? true
+      rooms.push({
+        id,
+        name,
+        code: 'ARC' + id.replace(/-/g, '').slice(0, 7).toUpperCase(),
+        maxStudents: cap,
+        studentCount: 0,
+        remainingSeats: cap,
+        enrollmentOpen: open,
+        enrollmentStatus: open ? 'open' : 'paused',
+      })
       return send(200, id)
+    }
+    if (route === 'POST /updateClass') {
+      const { classId, maxStudents, enrollmentOpen } = z
+        .object({
+          classId: z.string(),
+          maxStudents: z.number().int().min(100).max(1000).optional(),
+          enrollmentOpen: z.boolean().optional(),
+        })
+        .parse(input)
+      const room = rooms.find((r) => r.id === classId)
+      if (!room) return send(404)
+      const count = joined.has(room.id) ? 1 : 0
+      if (maxStudents !== undefined) room.maxStudents = maxStudents
+      if (enrollmentOpen !== undefined) room.enrollmentOpen = enrollmentOpen
+      room.studentCount = count
+      room.remainingSeats = Math.max(0, room.maxStudents - count)
+      room.enrollmentStatus = !room.enrollmentOpen
+        ? 'paused'
+        : count >= room.maxStudents
+          ? 'full'
+          : 'open'
+      return send(200, room)
+    }
+    if (route === 'POST /regenerateCode') {
+      const { classId } = z.object({ classId: z.string() }).parse(input)
+      const room = rooms.find((r) => r.id === classId)
+      if (!room) return send(404)
+      room.code =
+        'ARC' + randomUUID().replace(/-/g, '').slice(0, 7).toUpperCase()
+      return send(200, room)
+    }
+    if (route === 'POST /roster') {
+      const { classId, page, pageSize } = z
+        .object({
+          classId: z.string(),
+          page: z.number().int().min(1),
+          pageSize: z.number().int().min(1),
+        })
+        .parse(input)
+      const room = rooms.find((r) => r.id === classId)
+      if (!room) return send(404)
+      const count = joined.has(room.id) ? 1 : 0
+      return send(200, {
+        classId: room.id,
+        name: room.name,
+        code: room.code ?? 'ARC101',
+        maxStudents: room.maxStudents,
+        studentCount: count,
+        remainingSeats: Math.max(0, room.maxStudents - count),
+        enrollmentOpen: room.enrollmentOpen,
+        enrollmentStatus: room.enrollmentStatus,
+        page,
+        pageSize,
+        total: count,
+        items: count
+          ? [
+              {
+                id: 'student-demo',
+                name: 'Demo Student',
+                email: 'student@example.test',
+                joinedAt: null,
+              },
+            ]
+          : [],
+      })
     }
     if (route === 'POST /draft') {
       const data = assignment.parse(input)

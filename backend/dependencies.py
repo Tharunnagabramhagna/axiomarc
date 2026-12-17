@@ -7,7 +7,7 @@ from typing import Iterator, Literal
 from fastapi import Depends, Header, Request, status
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
 
 from backend.core.config import Settings, get_settings
 from backend.core.errors import AppError
@@ -40,15 +40,26 @@ def get_app_settings(request: Request) -> Settings:
 
 
 @lru_cache(maxsize=4)
-def _build_session_factory(database_url: str) -> sessionmaker[Session]:
+def _build_session_factory(
+    database_url: str,
+    pool_size: int = 10,
+    max_overflow: int = 10,
+    pool_timeout: int = 30,
+    pool_recycle: int = 300,
+) -> sessionmaker[Session]:
     kwargs: dict[str, object] = {}
     if database_url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 15.0}
         if database_url == "sqlite:///:memory:":
             kwargs["poolclass"] = StaticPool
+        else:
+            kwargs["poolclass"] = NullPool
     else:
+        kwargs["pool_size"] = pool_size
+        kwargs["max_overflow"] = max_overflow
+        kwargs["pool_timeout"] = pool_timeout
         kwargs["pool_pre_ping"] = True
-        kwargs["pool_recycle"] = 300
+        kwargs["pool_recycle"] = pool_recycle
 
     engine = create_engine(database_url, **kwargs)
     if database_url.startswith("sqlite"):
@@ -59,9 +70,11 @@ def _build_session_factory(database_url: str) -> sessionmaker[Session]:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute("PRAGMA busy_timeout=15000")
-            if not is_memory:
-                cursor.execute("PRAGMA journal_mode=WAL")
             cursor.close()
+
+        if not is_memory:
+            with engine.connect() as conn:
+                conn.exec_driver_sql("PRAGMA journal_mode=WAL")
 
     Base.metadata.create_all(engine)
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -72,7 +85,13 @@ def get_session_factory(
 ) -> sessionmaker[Session]:
     """Provide SQLAlchemy sessionmaker for the configured database URL."""
     url = settings.resolved_database_url(DEFAULT_DATABASE_URL)
-    return _build_session_factory(url)
+    return _build_session_factory(
+        url,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout,
+        pool_recycle=settings.db_pool_recycle,
+    )
 
 
 def get_db_session(
@@ -103,9 +122,9 @@ def get_insights_repository(
 async def get_authenticated_user(
     request: Request,
     settings: Settings = Depends(get_app_settings),
-    db: Session = Depends(get_db_session),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
 ) -> UserContext:
-    """Resolve authenticated user strictly from HttpOnly session cookie."""
+    """Resolve authenticated user strictly from HttpOnly session cookie in an isolated read session."""
     raw_token = request.cookies.get(settings.session_cookie_name)
     if not raw_token:
         raise AppError(
@@ -113,40 +132,8 @@ async def get_authenticated_user(
             message="Authentication required.",
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
-    resolved = get_session_with_user(db, hash_session_token(raw_token))
-    if resolved is None:
-        raise AppError(
-            code="SESSION_EXPIRED",
-            message="Session expired. Sign in again.",
-            status_code=status.HTTP_401_UNAUTHORIZED,
-        )
-    _session_row, user = resolved
-    role: Literal["student", "teacher"] = (
-        "teacher" if user.role == "teacher" else "student"
-    )
-    lang: Literal["en", "hi"] | None = (
-        "hi" if user.language == "hi" else ("en" if user.language == "en" else None)
-    )
-    return UserContext(
-        user_id=str(user.id),
-        role=role,
-        name=user.name or user.email.split("@")[0],
-        language=lang,
-    )
-
-
-async def get_current_user(
-    request: Request,
-    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
-    x_user_role: str | None = Header(default=None, alias="X-User-Role"),
-    settings: Settings = Depends(get_app_settings),
-    db: Session = Depends(get_db_session),
-    attempt_repo: AttemptRepository = Depends(get_attempt_repository),
-) -> UserContext:
-    """Resolve current user via HttpOnly session cookie (header fallback for unit tests only)."""
-    raw_token = request.cookies.get(settings.session_cookie_name)
-    if raw_token:
-        resolved = get_session_with_user(db, hash_session_token(raw_token))
+    with session_factory() as auth_db:
+        resolved = get_session_with_user(auth_db, hash_session_token(raw_token))
         if resolved is None:
             raise AppError(
                 code="SESSION_EXPIRED",
@@ -158,9 +145,7 @@ async def get_current_user(
             "teacher" if user.role == "teacher" else "student"
         )
         lang: Literal["en", "hi"] | None = (
-            "hi"
-            if user.language == "hi"
-            else ("en" if user.language == "en" else None)
+            "hi" if user.language == "hi" else ("en" if user.language == "en" else None)
         )
         return UserContext(
             user_id=str(user.id),
@@ -168,6 +153,42 @@ async def get_current_user(
             name=user.name or user.email.split("@")[0],
             language=lang,
         )
+
+
+async def get_current_user(
+    request: Request,
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    x_user_role: str | None = Header(default=None, alias="X-User-Role"),
+    settings: Settings = Depends(get_app_settings),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+    attempt_repo: AttemptRepository = Depends(get_attempt_repository),
+) -> UserContext:
+    """Resolve current user via HttpOnly session cookie (header fallback for unit tests only)."""
+    raw_token = request.cookies.get(settings.session_cookie_name)
+    if raw_token:
+        with session_factory() as auth_db:
+            resolved = get_session_with_user(auth_db, hash_session_token(raw_token))
+            if resolved is None:
+                raise AppError(
+                    code="SESSION_EXPIRED",
+                    message="Session expired. Sign in again.",
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                )
+            _session_row, user = resolved
+            role: Literal["student", "teacher"] = (
+                "teacher" if user.role == "teacher" else "student"
+            )
+            lang: Literal["en", "hi"] | None = (
+                "hi"
+                if user.language == "hi"
+                else ("en" if user.language == "en" else None)
+            )
+            return UserContext(
+                user_id=str(user.id),
+                role=role,
+                name=user.name or user.email.split("@")[0],
+                language=lang,
+            )
 
     # Header identity fallback is strictly scoped to isolated unit tests with InMemoryAttemptRepository.
     if settings.app_env == "test" and isinstance(
@@ -187,10 +208,27 @@ async def get_current_user(
 
 
 def get_tutor_service(
+    request: Request,
     settings: Settings = Depends(get_app_settings),
 ) -> TutorService:
-    """Provide TutorService configured with server-side Gemini settings."""
-    return TutorService(settings=settings)
+    """Provide per-app TutorService configured with server-side Gemini settings."""
+    key_val = settings.gemini_api_key.get_secret_value() if settings.gemini_api_key else ""
+    sig = (
+        key_val,
+        settings.gemini_model,
+        settings.gemini_timeout_seconds,
+        settings.gemini_grounded_hints,
+        settings.app_env,
+        settings.gemini_max_concurrency,
+    )
+    cached_sig = getattr(request.app.state, "_tutor_service_sig", None)
+    cached_svc = getattr(request.app.state, "_tutor_service", None)
+    if cached_svc is not None and cached_sig == sig:
+        return cached_svc
+    service = TutorService(settings=settings)
+    request.app.state._tutor_service = service
+    request.app.state._tutor_service_sig = sig
+    return service
 
 
 def get_attempt_service(

@@ -9,6 +9,10 @@ export type ApiErrorCode =
   | 'role_forbidden'
   | 'answer_locked'
   | 'already_enrolled'
+  | 'classroom_full'
+  | 'enrollment_paused'
+  | 'capacity_below_enrollment'
+  | 'rate_limited'
   | 'unavailable'
   | 'credentials'
   | 'unreadable'
@@ -34,6 +38,11 @@ function mapErrorCode(
 ): ApiErrorCode {
   if (serverCode === 'CLASS_CODE_NOT_FOUND') return 'code'
   if (serverCode === 'ALREADY_ENROLLED') return 'already_enrolled'
+  if (serverCode === 'CLASSROOM_FULL') return 'classroom_full'
+  if (serverCode === 'ENROLLMENT_PAUSED') return 'enrollment_paused'
+  if (serverCode === 'CAPACITY_BELOW_ENROLLMENT')
+    return 'capacity_below_enrollment'
+  if (serverCode === 'RATE_LIMITED' || status === 429) return 'rate_limited'
   if (serverCode === 'ROLE_FORBIDDEN') return 'role_forbidden'
   if (serverCode === 'ANSWER_LOCKED') return 'answer_locked'
   if (serverCode === 'REQUEST_ID_CONFLICT') return 'request_conflict'

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.config import Settings
 from backend.core.errors import AppError
+from backend.core.rate_limit import client_ip_from_request, enforce_rate_limit
 from backend.core.security import (
     generate_session_token,
     hash_password,
@@ -135,8 +136,24 @@ def login(
     db: Session = Depends(get_db_session),
 ) -> AccountResponse:
     """Authenticate credentials and issue an HttpOnly session cookie."""
+    client_ip = client_ip_from_request(request)
+    fail_key = f"login_fail:{payload.email.strip().lower()}:{client_ip}"
+    enforce_rate_limit(
+        settings=settings,
+        key=fail_key,
+        limit=settings.rate_limit_auth_fail_per_min,
+        message="Too many failed sign-in attempts for this account. Wait a minute and try again.",
+        record_hit=False,
+    )
     user = get_user_by_email(db, payload.email)
     if user is None or not verify_password(payload.password, user.password_hash):
+        enforce_rate_limit(
+            settings=settings,
+            key=fail_key,
+            limit=settings.rate_limit_auth_fail_per_min,
+            message="Too many failed sign-in attempts for this account. Wait a minute and try again.",
+            record_hit=True,
+        )
         raise AppError(
             code="INVALID_CREDENTIALS",
             message="Incorrect email or password.",
