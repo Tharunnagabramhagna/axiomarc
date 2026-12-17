@@ -105,6 +105,7 @@ test('accessibility scans across teacher studio routes in light and dark themes'
   await expect(page.locator('table')).toBeVisible()
   await assertAccessible(page, 'teacher-insights-dark')
   await page.getByRole('button', { name: 'Light theme' }).click()
+  await waitForTheme(page, 'light')
   await assertAccessible(page, 'teacher-insights-light')
 })
 

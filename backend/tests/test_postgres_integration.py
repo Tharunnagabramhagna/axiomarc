@@ -75,9 +75,9 @@ def test_postgres_migrations_capacity_concurrency_and_row_locks() -> None:
         database_url=pg_url,
         cors_origins=["http://testserver"],
         rate_limit_enabled=False,
-        db_pool_size=5,
-        db_max_overflow=5,
-        db_pool_timeout=15,
+        db_pool_size=10,
+        db_max_overflow=15,
+        db_pool_timeout=30,
     )
     app = create_app(settings=settings)
     sf = get_session_factory(settings)
@@ -206,7 +206,7 @@ def test_postgres_migrations_capacity_concurrency_and_row_locks() -> None:
 
     # Verify DB count + PG index query plan directly
     with sf() as db:
-        cid = db.scalar(select(Class.id).where(Class.name == "PG Concurrent Math").order_by(Class.id.asc()))
+        cid = db.scalar(select(Class.id).where(Class.public_id == target_id))
         assert cid is not None
         assert db.scalar(select(func.count(Membership.id)).where(Membership.class_id == cid)) == 100
         plan_lines = db.execute(

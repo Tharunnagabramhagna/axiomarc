@@ -7,7 +7,7 @@ export default defineConfig({
   reporter: 'list',
   use: {
     baseURL: 'http://127.0.0.1:5184',
-    channel: 'chrome',
+    ...(process.env.CI ? {} : { channel: 'chrome' }),
     screenshot: 'only-on-failure',
   },
   webServer: {

@@ -85,8 +85,15 @@ jobs:
           npm run lint
       - name: Install Playwright Chromium & run fixture suite
         run: |
-          npx playwright install chromium
+          npx playwright install --with-deps chromium
           npm test
+      - name: Upload frontend Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-playwright-results
+          path: frontend/output/test-results
+          if-no-files-found: ignore
 
   live-e2e-smoke:
     needs: [backend-and-migrations, postgres-migrations, frontend-quality-and-build]
@@ -105,8 +112,15 @@ jobs:
       - name: Install dependencies & build SPA
         run: |
           pip install -r backend/requirements.txt
-          cd frontend && npm ci && npm run build && npx playwright install chromium
+          cd frontend && npm ci && npm run build && npx playwright install --with-deps chromium
       - name: Run live full-stack Playwright suite
         run: |
           cd tests/e2e
           ../../frontend/node_modules/.bin/playwright test -c playwright.live.config.ts
+      - name: Upload live E2E failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-e2e-results
+          path: tests/e2e/test-results
+          if-no-files-found: ignore
