@@ -782,6 +782,7 @@ def verify_steps(
     collected_c: sp.Set = sp.EmptySet
     collected_r: sp.Set = sp.EmptySet
     solved_branches_r: sp.Set = sp.EmptySet
+    cached_prev_roots: tuple[sp.Set | None, sp.Set | None] = (orig_c, orig_r)
 
     for idx in range(start_idx, len(bound_lines)):
         curr = bound_lines[idx]
@@ -800,6 +801,7 @@ def verify_steps(
         if isinstance(curr, ParsedNoRealSolutions):
             if domain_name == "real" and orig_r == sp.EmptySet:
                 prev = curr
+                cached_prev_roots = (None, sp.EmptySet)
                 continue
             return _incorrect_result(
                 prev,
@@ -817,18 +819,7 @@ def verify_steps(
                 ),
             )
 
-        curr_c, curr_r = _line_root_sets(curr, primary_var, sympy_domain)
-        if curr_c is None or curr_r is None:
-            return _unverified_result(
-                language,
-                explanation_en=f"Transformation at line {line_number} could not be symbolically verified.",
-                explanation_hi=f"पंक्ति {line_number} का रूपांतरण प्रतीकात्मक रूप से सत्यापित नहीं हो सका।",
-                next_action_en=f"Rewrite line {line_number} in simpler algebraic form.",
-                next_action_hi=f"पंक्ति {line_number} को सरल बीजगणितीय रूप में लिखें।",
-                domain=domain_name,
-            )
-
-        prev_c, prev_r = _line_root_sets(prev, primary_var, sympy_domain)
+        prev_c, prev_r = cached_prev_roots
         if prev_c is None or prev_r is None:
             return _unverified_result(
                 language,
@@ -839,9 +830,29 @@ def verify_steps(
                 domain=domain_name,
             )
 
+        if (
+            isinstance(prev, ParsedEquation)
+            and isinstance(curr, ParsedEquation)
+            and curr.lhs == prev.lhs
+            and curr.rhs == prev.rhs
+        ):
+            curr_c, curr_r = prev_c, prev_r
+        else:
+            curr_c, curr_r = _line_root_sets(curr, primary_var, sympy_domain)
+        if curr_c is None or curr_r is None:
+            return _unverified_result(
+                language,
+                explanation_en=f"Transformation at line {line_number} could not be symbolically verified.",
+                explanation_hi=f"पंक्ति {line_number} का रूपांतरण प्रतीकात्मक रूप से सत्यापित नहीं हो सका।",
+                next_action_en=f"Rewrite line {line_number} in simpler algebraic form.",
+                next_action_hi=f"पंक्ति {line_number} को सरल बीजगणितीय रूप में लिखें।",
+                domain=domain_name,
+            )
+
         if not branch_mode:
             if curr_c == prev_c:
                 prev = curr
+                cached_prev_roots = (curr_c, curr_r)
                 if _is_line_solved(curr):
                     solved_branches_r = sp.Union(solved_branches_r, curr_r)
                 continue
@@ -870,6 +881,7 @@ def verify_steps(
                 if _is_line_solved(curr):
                     solved_branches_r = sp.Union(solved_branches_r, curr_r)
                 prev = curr
+                cached_prev_roots = (curr_c, curr_r)
                 continue
 
             # Extra root introduced (superset of prev_c)
@@ -916,6 +928,7 @@ def verify_steps(
             # Already in branch-by-branch mode.
             if curr_c == prev_c:
                 prev = curr
+                cached_prev_roots = (curr_c, curr_r)
                 if _is_line_solved(curr):
                     solved_branches_r = sp.Union(solved_branches_r, curr_r)
                 continue
@@ -926,6 +939,7 @@ def verify_steps(
                 collected_c = curr_c
                 collected_r = curr_r
                 prev = curr
+                cached_prev_roots = (curr_c, curr_r)
                 if _is_line_solved(curr):
                     solved_branches_r = curr_r
                 continue
@@ -942,6 +956,7 @@ def verify_steps(
                 if _is_line_solved(curr):
                     solved_branches_r = sp.Union(solved_branches_r, curr_r)
                 prev = curr
+                cached_prev_roots = (curr_c, curr_r)
                 continue
 
             return _incorrect_result(prev, curr, line_number, primary_var, language, domain_name)

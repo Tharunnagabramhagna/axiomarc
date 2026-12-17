@@ -1,5 +1,6 @@
 """Attempt lifecycle, extraction confirmation, step checking, and history service."""
 
+import asyncio
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -261,7 +262,8 @@ class AttemptService:
 
         effective_new = effective_line_signature(payload.lines)
         effective_prev = effective_line_signature(record.last_checked_lines)
-        result = verify_steps(
+        result = await asyncio.to_thread(
+            verify_steps,
             payload.lines,
             language=payload.language,
             problem_text=record.confirmed_problem_text,
@@ -298,7 +300,8 @@ class AttemptService:
         )
         base_explanation = result.explanation
         if needs_hint and self._tutor_service is not None:
-            forbidden_answer = solve_confirmed_final_answer(
+            forbidden_answer = await asyncio.to_thread(
+                solve_confirmed_final_answer,
                 list(record.confirmed_equations)
                 + ([record.confirmed_problem_text] if record.confirmed_problem_text else []),
                 record.confirmed_lines,
@@ -389,7 +392,8 @@ class AttemptService:
                 ),
             )
 
-        final_answer = solve_confirmed_final_answer(
+        final_answer = await asyncio.to_thread(
+            solve_confirmed_final_answer,
             list(record.confirmed_equations)
             + ([record.confirmed_problem_text] if record.confirmed_problem_text else []),
             record.confirmed_lines,
