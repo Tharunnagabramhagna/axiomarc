@@ -87,6 +87,7 @@ test('get started intro skip, role selection, honest signup, and server-authorit
 
   // Role selection is navigation intent only: student account on teacher sign-in routes to /student
   await page.getByRole('tab', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(/\/teacher\/sign-in$/)
   await page.getByLabel('Email').fill('student@example.test')
   await page.getByLabel('Password', { exact: true }).fill('learn-demo')
   await page.getByRole('button', { name: 'Sign in' }).click()

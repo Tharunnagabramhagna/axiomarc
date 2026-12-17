@@ -35,6 +35,7 @@ test('accessibility scans across public and student routes in light and dark the
   await capture(page, 'landing-desktop-hi')
 
   await page.getByRole('button', { name: 'गहरी थीम' }).click()
+  await page.waitForTimeout(300)
   await assertAccessible(page, 'landing-dark-hi')
   await page.getByLabel('भाषा').selectOption('en')
   await capture(page, 'landing-desktop-dark')
@@ -62,6 +63,7 @@ test('accessibility scans across public and student routes in light and dark the
   await expect(page.locator('.wrong')).toBeVisible()
   await assertAccessible(page, 'student-tutor-light')
   await page.getByRole('button', { name: 'Dark theme' }).click()
+  await page.waitForTimeout(300)
   await assertAccessible(page, 'student-tutor-dark')
   await capture(page, 'tutor-quadratic-dark')
 
@@ -78,6 +80,7 @@ test('accessibility scans across teacher studio routes in light and dark themes'
   await page.setViewportSize({ width: 1366, height: 768 })
   await signIn(page, 'teacher', '/teacher')
   await page.getByRole('button', { name: 'Dark theme' }).click()
+  await page.waitForTimeout(300)
   await expect(page.getByText('Misconception snapshot')).toBeVisible()
   await assertAccessible(page, 'teacher-overview-dark')
   await page.getByRole('link', { name: 'Classes', exact: true }).click()

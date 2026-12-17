@@ -1114,3 +1114,314 @@ def test_concurrent_check_and_reveal_preserve_attempt_count_atomically(
     assert summary_body["attemptCount"] == 4
     assert summary_body["answerLocked"] is False
     assert summary_body["lines"] == ["2x + 3 = 11", "2x = 17"]
+
+
+def test_full_lifecycle_concurrency_and_post_submit_immutability(
+    tmp_path: Path,
+) -> None:
+    """Cover check+submit, reveal+submit, dup submit, dup/distinct checks, 3-way race, & independent DB sessions."""
+    from sqlalchemy import func
+    from backend.core.config import Settings
+    from backend.dependencies import get_session_factory
+    from backend.schemas.attempts import AttemptCheckRequest
+    from backend.services.attempt_service import AttemptService
+    from backend.services.database_repository import DatabaseAttemptRepository
+    from database.models import StepCheck
+
+    db_file = tmp_path / "lifecycle_conc.db"
+    settings = Settings(
+        app_env="development",
+        database_url=f"sqlite:///{db_file.as_posix()}",
+        cors_origins=["http://localhost:5173"],
+    )
+    app = create_app(settings=settings)
+    client = TestClient(app)
+    assert (
+        client.post(
+            "/api/auth/register",
+            json={
+                "name": "Lifecycle Student",
+                "email": "lifeconc@school.edu",
+                "password": "StudentPass1!",
+                "role": "student",
+            },
+        ).status_code
+        == 201
+    )
+
+    def _new_confirmed_attempt(pre_wrong: int = 0) -> str:
+        aid = client.post(
+            "/api/attempts",
+            json={
+                "mode": "private",
+                "problemText": "2x + 3 = 11",
+                "equations": ["2x + 3 = 11"],
+            },
+        ).json()["id"]
+        assert (
+            client.post(
+                f"/api/attempts/{aid}/confirm",
+                json={
+                    "problemText": "2x + 3 = 11",
+                    "equations": ["2x + 3 = 11"],
+                    "lines": ["2x = 14"],
+                },
+            ).status_code
+            == 200
+        )
+        for i in range(1, pre_wrong + 1):
+            r = client.post(
+                f"/api/attempts/{aid}/check",
+                json={"request_id": f"seed-{aid}-{i}", "lines": [f"2x = {13 + i}"], "language": "en"},
+            )
+            assert r.status_code == 200
+        return aid
+
+    session_val = client.cookies.get("axiomarc_session") or ""
+
+    # 1. Concurrent check + submit -> idempotent pre-submit replay works; new post-submit check rejected 409
+    a_cs = _new_confirmed_attempt(pre_wrong=1)
+
+    async def _run_cs_scenarios() -> None:
+        import httpx
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+            cookies={"axiomarc_session": session_val},
+        ) as ac:
+            r_chk, r_sub = await asyncio.gather(
+                ac.post(
+                    f"/api/attempts/{a_cs}/check",
+                    json={"request_id": "cs-new", "lines": ["2x = 99"], "language": "en"},
+                ),
+                ac.post(f"/api/attempts/{a_cs}/submit"),
+            )
+            assert r_sub.status_code == 200
+            assert r_chk.status_code in (200, 409)
+            if r_chk.status_code == 409:
+                assert r_chk.json()["error"]["code"] == "ATTEMPT_ALREADY_SUBMITTED"
+                assert (await ac.get(f"/api/attempts/{a_cs}")).json()["attemptCount"] == 1
+            else:
+                assert r_chk.json()["attemptCount"] == 2
+                assert (await ac.get(f"/api/attempts/{a_cs}")).json()["attemptCount"] == 2
+
+            # Replay pre-submit check request_id still returns 200 cached response after submit
+            replay = await ac.post(
+                f"/api/attempts/{a_cs}/check",
+                json={"request_id": f"seed-{a_cs}-1", "lines": ["2x = 14"], "language": "en"},
+            )
+            assert replay.status_code == 200
+            assert replay.json()["attemptCount"] == 1
+
+            # New post-submit check MUST be rejected 409 without mutating attemptCount
+            post_chk = await ac.post(
+                f"/api/attempts/{a_cs}/check",
+                json={"request_id": "post-sub-chk", "lines": ["2x = 55"], "language": "en"},
+            )
+            assert post_chk.status_code == 409
+            assert post_chk.json()["error"]["code"] == "ATTEMPT_ALREADY_SUBMITTED"
+
+            # Post-submit reveal MUST be rejected 409
+            post_rev = await ac.post(f"/api/attempts/{a_cs}/reveal")
+            assert post_rev.status_code == 409
+            assert post_rev.json()["error"]["code"] == "ATTEMPT_ALREADY_SUBMITTED"
+
+            # 2. Concurrent reveal + submit
+            a_rs = _new_confirmed_attempt(pre_wrong=3)
+            r_rev, r_sub2 = await asyncio.gather(
+                ac.post(f"/api/attempts/{a_rs}/reveal"),
+                ac.post(f"/api/attempts/{a_rs}/submit"),
+            )
+            assert r_sub2.status_code == 200
+            assert r_rev.status_code in (200, 409)
+            summary_rs = (await ac.get(f"/api/attempts/{a_rs}")).json()
+            assert summary_rs["status"] == "submitted"
+            assert summary_rs["attemptCount"] == 3
+
+            # 3. Concurrent duplicate submit -> exactly one 200, others 409
+            a_ds = _new_confirmed_attempt(pre_wrong=1)
+            dup_subs = await asyncio.gather(
+                *[ac.post(f"/api/attempts/{a_ds}/submit") for _ in range(5)]
+            )
+            codes = sorted(r.status_code for r in dup_subs)
+            assert codes == [200, 409, 409, 409, 409]
+            assert (await ac.get(f"/api/attempts/{a_ds}")).json()["version"] == 3
+
+            # 4. Concurrent duplicate check (same request_id AND whitespace variants)
+            a_dc = _new_confirmed_attempt(pre_wrong=0)
+            same_id_resps = await asyncio.gather(
+                *[
+                    ac.post(
+                        f"/api/attempts/{a_dc}/check",
+                        json={"request_id": "dup-same-1", "lines": ["2x = 14"], "language": "en"},
+                    )
+                    for _ in range(4)
+                ]
+            )
+            assert all(r.status_code == 200 for r in same_id_resps)
+            assert all(r.json()["attemptCount"] == 1 for r in same_id_resps)
+
+            # 5. Concurrent distinct checks across two INDEPENDENT DatabaseAttemptRepository instances
+            #    (bypasses shared in-process _attempt_locks so SQLite BEGIN IMMEDIATE isolation is exercised)
+            a_indep = _new_confirmed_attempt(pre_wrong=0)
+            sf = get_session_factory(settings)
+            svc1 = AttemptService(DatabaseAttemptRepository(sf))
+            svc2 = AttemptService(DatabaseAttemptRepository(sf))
+            uid = (await ac.get("/api/me")).json()["id"]
+            c1, c2, c3, c4 = await asyncio.gather(
+                svc1.check_attempt(a_indep, uid, AttemptCheckRequest(request_id="ind-1", lines=["2x = 21"], language="en")),
+                svc2.check_attempt(a_indep, uid, AttemptCheckRequest(request_id="ind-2", lines=["2x = 22"], language="en")),
+                svc1.check_attempt(a_indep, uid, AttemptCheckRequest(request_id="ind-3", lines=["2x = 23"], language="en")),
+                svc2.check_attempt(a_indep, uid, AttemptCheckRequest(request_id="ind-4", lines=["2x = 24"], language="en")),
+            )
+            assert sorted([c1.attemptCount, c2.attemptCount, c3.attemptCount, c4.attemptCount]) == [1, 2, 3, 4]
+            assert (await ac.get(f"/api/attempts/{a_indep}")).json()["attemptCount"] == 4
+
+            # 6. Concurrent 3-way check + reveal + submit race
+            a_3way = _new_confirmed_attempt(pre_wrong=3)
+            r3_chk, r3_rev, r3_sub = await asyncio.gather(
+                ac.post(
+                    f"/api/attempts/{a_3way}/check",
+                    json={"request_id": "threeway-4", "lines": ["2x = 30"], "language": "en"},
+                ),
+                ac.post(f"/api/attempts/{a_3way}/reveal"),
+                ac.post(f"/api/attempts/{a_3way}/submit"),
+            )
+            assert r3_sub.status_code == 200
+            assert r3_chk.status_code in (200, 409)
+            assert r3_rev.status_code in (200, 409)
+            final_3way = (await ac.get(f"/api/attempts/{a_3way}")).json()
+            assert final_3way["status"] == "submitted"
+            expected_count = 4 if r3_chk.status_code == 200 else 3
+            assert final_3way["attemptCount"] == expected_count
+            with sf() as db:
+                row_count = db.scalar(select(func.count()).select_from(StepCheck))
+                assert row_count is not None and row_count > 0
+
+    asyncio.run(_run_cs_scenarios())
+
+
+def test_transaction_failure_and_rollback_leaves_clean_state_and_releases_lock(
+    tmp_path: Path,
+) -> None:
+    """Simulated DB commit failure during check/reveal/submit must roll back cleanly and keep locks usable."""
+    from backend.dependencies import get_session_factory
+    from backend.schemas.attempts import AttemptCheckRequest
+    from backend.services.attempt_service import AttemptService
+    from backend.services.database_repository import DatabaseAttemptRepository
+    from backend.services.in_memory_repository import InMemoryAttemptRepository
+
+    db_file = tmp_path / "rollback.db"
+    settings = Settings(
+        app_env="development",
+        database_url=f"sqlite:///{db_file.as_posix()}",
+        cors_origins=["http://localhost:5173"],
+    )
+    app = create_app(settings=settings)
+    client = TestClient(app)
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Rollback Student",
+            "email": "rollback@school.edu",
+            "password": "StudentPass1!",
+            "role": "student",
+        },
+    )
+    assert reg.status_code == 201
+    uid = reg.json()["id"]
+
+    aid = client.post(
+        "/api/attempts",
+        json={"mode": "private", "problemText": "2x + 3 = 11", "equations": ["2x + 3 = 11"]},
+    ).json()["id"]
+    client.post(
+        f"/api/attempts/{aid}/confirm",
+        json={"problemText": "2x + 3 = 11", "equations": ["2x + 3 = 11"], "lines": ["2x = 14"]},
+    )
+    for idx, rhs in enumerate((14, 15, 16), start=1):
+        assert (
+            client.post(
+                f"/api/attempts/{aid}/check",
+                json={"request_id": f"rb-pre-{idx}", "lines": [f"2x = {rhs}"], "language": "en"},
+            ).status_code
+            == 200
+        )
+
+    base_sf = get_session_factory(settings)
+
+    class _FailingSession:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            return self._inner.__exit__(exc_type, exc_val, exc_tb)
+
+        def commit(self):
+            raise RuntimeError("Injected DB commit failure")
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    failing_repo = DatabaseAttemptRepository(lambda: _FailingSession(base_sf()))  # type: ignore[arg-type]
+    failing_svc = AttemptService(failing_repo)
+
+    async def _verify_rollbacks() -> None:
+        for action in (
+            failing_svc.check_attempt(
+                aid, uid, AttemptCheckRequest(request_id="rb-fail-chk", lines=["2x = 77"], language="en")
+            ),
+            failing_svc.reveal_attempt(aid, uid),
+            failing_svc.submit_attempt(aid, uid),
+        ):
+            try:
+                await action
+                raise AssertionError("Expected injected DB failure")
+            except RuntimeError as exc:
+                assert "Injected DB commit failure" in str(exc)
+
+        # Verify authoritative DB state was NOT mutated by any failed transaction
+        snap = client.get(f"/api/attempts/{aid}").json()
+        assert snap["attemptCount"] == 3
+        assert snap["answerLocked"] is True
+        assert snap["status"] == "in_progress"
+        assert snap["lines"] == ["2x = 16"]
+
+        # Verify InMemoryAttemptRepository parity enforces submitted immutability identically
+        mem_repo = InMemoryAttemptRepository()
+        mem_svc = AttemptService(mem_repo)
+        from backend.schemas.attempts import AttemptConfirmRequest, AttemptCreateRequest
+
+        m_att = await mem_svc.create_attempt(
+            "stu-mem", AttemptCreateRequest(mode="private", problemText="2x+3=11", equations=["2x+3=11"])
+        )
+        await mem_svc.confirm_attempt(
+            m_att.id, "stu-mem", AttemptConfirmRequest(problemText="2x+3=11", equations=["2x+3=11"], lines=["2x=14"])
+        )
+        await mem_svc.submit_attempt(m_att.id, "stu-mem")
+        from backend.core.errors import AppError
+
+        for blocked in (
+            mem_svc.check_attempt(m_att.id, "stu-mem", AttemptCheckRequest(request_id="m1", lines=["2x=9"], language="en")),
+            mem_svc.reveal_attempt(m_att.id, "stu-mem"),
+        ):
+            try:
+                await blocked
+                raise AssertionError("Expected ATTEMPT_ALREADY_SUBMITTED")
+            except AppError as err:
+                assert err.code == "ATTEMPT_ALREADY_SUBMITTED"
+                assert err.status_code == 409
+
+    asyncio.run(_verify_rollbacks())
+
+    # After failures rolled back and released locks, normal DB operations still succeed cleanly
+    rev_ok = client.post(f"/api/attempts/{aid}/reveal")
+    assert rev_ok.status_code == 200
+    assert rev_ok.json()["answerLocked"] is False
+    sub_ok = client.post(f"/api/attempts/{aid}/submit")
+    assert sub_ok.status_code == 200
+    assert sub_ok.json()["status"] == "submitted"
