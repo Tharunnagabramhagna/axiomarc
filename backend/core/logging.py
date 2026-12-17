@@ -1,7 +1,10 @@
-"""Application logging with secret and student-PII redaction."""
+"""Application logging with secret/PII redaction and request correlation IDs."""
 
+from contextvars import ContextVar
 import logging
 import re
+
+request_id_ctx: ContextVar[str] = ContextVar("axiomarc_request_id", default="-")
 
 _SECRET_PATTERNS = (
     re.compile(r"(AIza[0-9A-Za-z\-_]{20,})"),
@@ -31,6 +34,7 @@ class RedactingFilter(logging.Filter):
         return redacted
 
     def filter(self, record: logging.LogRecord) -> bool:
+        setattr(record, "request_id", request_id_ctx.get())
         if isinstance(record.msg, str):
             record.msg = self._redact(record.msg)
         if record.args:
@@ -48,14 +52,14 @@ class RedactingFilter(logging.Filter):
 
 
 def configure_logging(level: str = "INFO", secret_values: tuple[str, ...] = ()) -> logging.Logger:
-    """Configure root AxiomArc logger with redaction filter."""
+    """Configure root AxiomArc logger with redaction filter and correlation IDs."""
     logger = logging.getLogger("axiomarc")
     logger.setLevel(getattr(logging, level.upper(), logging.INFO))
 
     if not logger.handlers:
         handler = logging.StreamHandler()
         formatter = logging.Formatter(
-            "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+            "%(asctime)s | %(levelname)s | %(name)s | req=%(request_id)s | %(message)s"
         )
         handler.setFormatter(formatter)
         logger.addHandler(handler)
@@ -64,6 +68,11 @@ def configure_logging(level: str = "INFO", secret_values: tuple[str, ...] = ()) 
     for handler in logger.handlers:
         handler.filters = [f for f in handler.filters if not isinstance(f, RedactingFilter)]
         handler.addFilter(redactor)
+        handler.setFormatter(
+            logging.Formatter(
+                "%(asctime)s | %(levelname)s | %(name)s | req=%(request_id)s | %(message)s"
+            )
+        )
 
     logger.propagate = False
     return logger
