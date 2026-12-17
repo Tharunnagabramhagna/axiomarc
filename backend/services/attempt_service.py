@@ -24,6 +24,7 @@ from backend.services.attempt_repository import (
     AttemptRecord,
     AttemptRepository,
     InsightsRepository,
+    effective_line_signature,
 )
 from backend.services.hint_ladder import (
     HINT_LADDER_LENGTH,
@@ -36,7 +37,6 @@ from backend.services.localization import (
     translate_status,
     translate_verification,
 )
-from backend.services.math_parser import normalize_math_line
 from backend.services.math_verifier import verify_steps
 from backend.services.tutor_service import TutorService
 
@@ -77,17 +77,6 @@ def _to_summary(record: AttemptRecord) -> AttemptSummary:
         updatedAt=record.updated_at,
         submittedAt=record.submitted_at,
     )
-
-
-def _effective_line_signature(lines: list[str]) -> list[str]:
-    """Collapse consecutive repeated conclusions so boxed repeats don't count as new attempts."""
-    signature: list[str] = []
-    for idx, raw in enumerate(lines, start=1):
-        norm = normalize_math_line(raw, line_number=idx).normalized_text
-        if signature and norm == signature[-1]:
-            continue
-        signature.append(norm)
-    return signature
 
 
 class AttemptService:
@@ -270,8 +259,8 @@ class AttemptService:
                     status_code=status.HTTP_409_CONFLICT,
                 )
 
-        effective_new = _effective_line_signature(payload.lines)
-        effective_prev = _effective_line_signature(record.last_checked_lines)
+        effective_new = effective_line_signature(payload.lines)
+        effective_prev = effective_line_signature(record.last_checked_lines)
         result = verify_steps(
             payload.lines,
             language=payload.language,
@@ -356,7 +345,7 @@ class AttemptService:
         elif result.status == "unverified":
             misconception_category = "UNSUPPORTED_STEP"
 
-        was_dup, stored_resp = await self._repo.commit_check_and_save_attempt(
+        was_dup, committed_resp = await self._repo.commit_check_and_save_attempt(
             record,
             request_id=payload.request_id,
             payload_hash=payload_hash,
@@ -365,9 +354,14 @@ class AttemptService:
             is_correct=(result.status == "correct"),
             misconception_category=misconception_category,
             hint=hint,
+            checked_lines=list(payload.lines),
+            status_val=result.status,
+            is_final=payload.isFinal,
+            hint_ladder_length=HINT_LADDER_LENGTH,
         )
-        if was_dup and stored_resp is not None:
-            return AttemptCheckResponse.model_validate(stored_resp)
+        _ = was_dup
+        if committed_resp is not None:
+            return AttemptCheckResponse.model_validate(committed_resp)
 
         return response_obj
 

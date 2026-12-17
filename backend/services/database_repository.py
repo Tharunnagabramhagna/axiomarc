@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from uuid import uuid4
@@ -16,6 +17,7 @@ from backend.services.attempt_repository import (
     AttemptMode,
     AttemptRecord,
     StoredIdempotentCheck,
+    effective_line_signature,
 )
 from database.models import (
     Assignment,
@@ -68,15 +70,24 @@ def _resolve_assignment(db: Session, assignment_ref: str) -> Assignment | None:
     return None
 
 
-def _resolve_attempt(db: Session, attempt_ref: str) -> Attempt | None:
+def _resolve_attempt(
+    db: Session, attempt_ref: str, *, for_update: bool = False
+) -> Attempt | None:
     cleaned = attempt_ref.strip()
     if not cleaned:
         return None
-    row = db.scalar(select(Attempt).where(Attempt.public_id == cleaned))
+    use_lock = for_update and db.bind is not None and db.bind.dialect.name != "sqlite"
+    stmt = select(Attempt).where(Attempt.public_id == cleaned)
+    if use_lock:
+        stmt = stmt.with_for_update()
+    row = db.scalar(stmt)
     if row is not None:
         return row
     if cleaned.isdigit():
-        return db.get(Attempt, int(cleaned))
+        pk_stmt = select(Attempt).where(Attempt.id == int(cleaned))
+        if use_lock:
+            pk_stmt = pk_stmt.with_for_update()
+        return db.scalar(pk_stmt)
     return None
 
 
@@ -212,6 +223,14 @@ class DatabaseAttemptRepository:
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._session_factory = session_factory
+        self._attempt_locks: dict[str, asyncio.Lock] = {}
+
+    def _lock_for(self, attempt_id: str) -> asyncio.Lock:
+        lock = self._attempt_locks.get(attempt_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._attempt_locks[attempt_id] = lock
+        return lock
 
     async def create_attempt(self, record: AttemptRecord) -> AttemptRecord:
         with self._session_factory() as db:
@@ -393,64 +412,22 @@ class DatabaseAttemptRepository:
         is_correct: bool,
         misconception_category: str | None,
         hint: str | None,
+        checked_lines: list[str] | None = None,
+        status_val: str | None = None,
+        is_final: bool = False,
+        hint_ladder_length: int = 3,
     ) -> tuple[bool, dict[str, object] | None]:
         db_req_id = _db_request_id(request_id) if request_id is not None else str(uuid4())
-        with self._session_factory() as db:
-            row = _resolve_attempt(db, record.id)
-            if row is None:
-                raise AppError(
-                    code="ATTEMPT_NOT_FOUND",
-                    message="Attempt not found.",
-                    status_code=status.HTTP_404_NOT_FOUND,
-                )
-
-            if request_id is not None:
-                existing = db.scalar(
-                    select(StepCheck).where(
-                        StepCheck.attempt_id == row.id,
-                        StepCheck.request_id == db_req_id,
-                    )
-                )
-                if existing is not None:
-                    stored = _parse_stored_step_check(existing, request_id)
-                    if stored is not None and stored.payload_hash == payload_hash:
-                        return True, stored.response_data
+        async with self._lock_for(record.id):
+            with self._session_factory() as db:
+                row = _resolve_attempt(db, record.id, for_update=True)
+                if row is None:
                     raise AppError(
-                        code="REQUEST_ID_CONFLICT",
-                        message="This request_id was already used with a different check payload.",
-                        status_code=status.HTTP_409_CONFLICT,
+                        code="ATTEMPT_NOT_FOUND",
+                        message="Attempt not found.",
+                        status_code=status.HTTP_404_NOT_FOUND,
                     )
 
-            _apply_record_to_row(row, record)
-
-            should_insert_step_check = (request_id is not None) or (
-                row.mode == "assignment" and bool(misconception_category)
-            )
-            if should_insert_step_check:
-                stored_payload = json.dumps(
-                    {"payloadHash": payload_hash, "response": response_data},
-                    ensure_ascii=False,
-                )
-                step_check = StepCheck(
-                    attempt_id=row.id,
-                    request_id=db_req_id,
-                    step_number=max(step_number, 1),
-                    submitted_step=stored_payload,
-                    is_correct=is_correct,
-                    misconception_category=(
-                        misconception_category
-                        if row.mode == "assignment" and misconception_category
-                        else None
-                    ),
-                    hint=hint,
-                )
-                db.add(step_check)
-
-            try:
-                db.commit()
-                return False, None
-            except IntegrityError as exc:
-                db.rollback()
                 if request_id is not None:
                     existing = db.scalar(
                         select(StepCheck).where(
@@ -466,8 +443,90 @@ class DatabaseAttemptRepository:
                             code="REQUEST_ID_CONFLICT",
                             message="This request_id was already used with a different check payload.",
                             status_code=status.HTTP_409_CONFLICT,
-                        ) from exc
-                raise
+                        )
+
+                lines_to_store = list(
+                    checked_lines if checked_lines is not None else record.confirmed_lines
+                )
+                row_record = _db_to_record(db, row)
+                row_record.confirmed_lines = lines_to_store
+                row_record.language = record.language
+                row_record.updated_at = record.updated_at
+                if row_record.status == "draft":
+                    row_record.status = "in_progress"
+
+                if status_val is not None:
+                    is_dup_lines = (
+                        effective_line_signature(lines_to_store)
+                        == effective_line_signature(row_record.last_checked_lines)
+                    ) and not (is_final and status_val == "incomplete")
+                    if not is_dup_lines and status_val != "unverified":
+                        row_record.attempt_count += 1
+                        if status_val in ("incorrect", "incomplete"):
+                            row_record.hint_progress = min(
+                                row_record.hint_progress + 1, hint_ladder_length
+                            )
+                        row_record.last_checked_lines = list(lines_to_store)
+                else:
+                    row_record.attempt_count = record.attempt_count
+                    row_record.hint_progress = record.hint_progress
+                    row_record.last_checked_lines = list(record.last_checked_lines)
+
+                _apply_record_to_row(row, row_record)
+
+                committed_response = dict(response_data)
+                committed_response["attemptCount"] = row.attempt_count
+                committed_response["hintProgress"] = row.hint_progress
+                committed_response["hintLadderCompleted"] = (
+                    row.hint_progress >= hint_ladder_length
+                )
+                committed_response["answerLocked"] = row.answer_locked
+
+                should_insert_step_check = (request_id is not None) or (
+                    row.mode == "assignment" and bool(misconception_category)
+                )
+                if should_insert_step_check:
+                    stored_payload = json.dumps(
+                        {"payloadHash": payload_hash, "response": committed_response},
+                        ensure_ascii=False,
+                    )
+                    step_check = StepCheck(
+                        attempt_id=row.id,
+                        request_id=db_req_id,
+                        step_number=max(step_number, 1),
+                        submitted_step=stored_payload,
+                        is_correct=is_correct,
+                        misconception_category=(
+                            misconception_category
+                            if row.mode == "assignment" and misconception_category
+                            else None
+                        ),
+                        hint=hint,
+                    )
+                    db.add(step_check)
+
+                try:
+                    db.commit()
+                    return False, committed_response
+                except IntegrityError as exc:
+                    db.rollback()
+                    if request_id is not None:
+                        existing = db.scalar(
+                            select(StepCheck).where(
+                                StepCheck.attempt_id == row.id,
+                                StepCheck.request_id == db_req_id,
+                            )
+                        )
+                        if existing is not None:
+                            stored = _parse_stored_step_check(existing, request_id)
+                            if stored is not None and stored.payload_hash == payload_hash:
+                                return True, stored.response_data
+                            raise AppError(
+                                code="REQUEST_ID_CONFLICT",
+                                message="This request_id was already used with a different check payload.",
+                                status_code=status.HTTP_409_CONFLICT,
+                            ) from exc
+                    raise
 
     async def list_attempts_by_owner(
         self, owner_id: str, mode: AttemptMode

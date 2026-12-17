@@ -22,7 +22,7 @@ import { useLocale } from '../../i18n/locale'
 import { BrandLogo } from '../../components/shared/BrandLogo'
 import { Dialog, Failure, Loading } from '../../components/shared/States'
 import { Unsaved } from '../../components/shared/Unsaved'
-import { fixtureMode, randomId } from '../../services/api/http'
+import { ApiError, fixtureMode, randomId } from '../../services/api/http'
 import type { Account } from '../../services/api/session'
 import {
   study,
@@ -130,6 +130,10 @@ function Editor({
 
   const generation = useRef(0)
   const controller = useRef<AbortController | null>(null)
+  const busyRef = useRef<Action | null>(null)
+  const pendingCheckRef = useRef<{ key: string; requestId: string } | null>(
+    null,
+  )
   const threadRef = useRef<HTMLDivElement>(null)
   const problemInputRef = useRef<HTMLTextAreaElement>(null)
   const stepInputRef = useRef<HTMLTextAreaElement>(null)
@@ -192,6 +196,7 @@ function Editor({
 
   function change(next: Work) {
     generation.current++
+    pendingCheckRef.current = null
     controller.current?.abort()
     controller.current = null
     if (busy !== 'save' && busy !== 'submit') setBusy(undefined)
@@ -281,8 +286,9 @@ function Editor({
   }
 
   async function run(action: Action) {
-    if (busy || submitted) return
+    if (busyRef.current || busy || submitted) return
     const snapshot = generation.current
+    busyRef.current = action
     setError(null)
     setBusy(action)
     const ctrl = new AbortController()
@@ -308,13 +314,27 @@ function Editor({
       if (generation.current !== snapshot) return
       if (action === 'check' || action === 'check_final') {
         setAnswer('')
+        const isFinal = action === 'check_final'
+        const payloadKey = JSON.stringify({
+          id,
+          lines: work.lines,
+          language: lang,
+          isFinal,
+        })
+        const requestId =
+          pendingCheckRef.current?.key === payloadKey
+            ? pendingCheckRef.current.requestId
+            : randomId()
+        pendingCheckRef.current = { key: payloadKey, requestId }
         const verdict = await study.check(
           id,
           work.lines,
           lang,
           ctrl.signal,
-          action === 'check_final',
+          isFinal,
+          requestId,
         )
+        pendingCheckRef.current = null
         if (generation.current === snapshot) {
           setFeedback(verdict)
           requestAnimationFrame(scrollToLatest)
@@ -336,6 +356,14 @@ function Editor({
         requestAnimationFrame(scrollToLatest)
       }
     } catch (err) {
+      if (
+        (action === 'check' || action === 'check_final') &&
+        err instanceof ApiError &&
+        err.status >= 400 &&
+        err.status < 500
+      ) {
+        pendingCheckRef.current = null
+      }
       if (snapshot === generation.current && !ctrl.signal.aborted) {
         setError(err)
         setFeedback(undefined)
@@ -343,6 +371,7 @@ function Editor({
         requestAnimationFrame(scrollToLatest)
       }
     } finally {
+      busyRef.current = null
       if (
         controller.current === ctrl ||
         action === 'save' ||

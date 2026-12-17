@@ -1,5 +1,6 @@
 """In-memory AttemptRepository and InsightsRepository used until database/ is integrated."""
 
+import asyncio
 from collections import defaultdict
 from copy import deepcopy
 
@@ -7,6 +8,7 @@ from backend.services.attempt_repository import (
     AttemptMode,
     AttemptRecord,
     StoredIdempotentCheck,
+    effective_line_signature,
 )
 
 
@@ -20,6 +22,14 @@ class InMemoryAttemptRepository:
         self._misconceptions: dict[tuple[str, str, str], set[str]] = defaultdict(set)
         # (attempt_id, request_id) -> StoredIdempotentCheck
         self._idempotent_checks: dict[tuple[str, str], StoredIdempotentCheck] = {}
+        self._attempt_locks: dict[str, asyncio.Lock] = {}
+
+    def _lock_for(self, attempt_id: str) -> asyncio.Lock:
+        lock = self._attempt_locks.get(attempt_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._attempt_locks[attempt_id] = lock
+        return lock
 
     def register_class(self, class_id: str, teacher_id: str) -> None:
         """Register a class owner for testing and standalone backend runs."""
@@ -75,37 +85,71 @@ class InMemoryAttemptRepository:
         is_correct: bool,
         misconception_category: str | None,
         hint: str | None,
+        checked_lines: list[str] | None = None,
+        status_val: str | None = None,
+        is_final: bool = False,
+        hint_ladder_length: int = 3,
     ) -> tuple[bool, dict[str, object] | None]:
         _ = (step_number, is_correct, hint)
-        if request_id is not None:
-            existing = self._idempotent_checks.get((record.id, request_id))
-            if existing is not None:
-                if existing.payload_hash == payload_hash:
-                    return True, deepcopy(existing.response_data)
-                from fastapi import status
-                from backend.core.errors import AppError
+        async with self._lock_for(record.id):
+            if request_id is not None:
+                existing = self._idempotent_checks.get((record.id, request_id))
+                if existing is not None:
+                    if existing.payload_hash == payload_hash:
+                        return True, deepcopy(existing.response_data)
+                    from fastapi import status
+                    from backend.core.errors import AppError
 
-                raise AppError(
-                    code="REQUEST_ID_CONFLICT",
-                    message="This request_id was already used with a different check payload.",
-                    status_code=status.HTTP_409_CONFLICT,
+                    raise AppError(
+                        code="REQUEST_ID_CONFLICT",
+                        message="This request_id was already used with a different check payload.",
+                        status_code=status.HTTP_409_CONFLICT,
+                    )
+
+            fresh = deepcopy(self._records.get(record.id) or record)
+            lines_to_store = list(checked_lines if checked_lines is not None else record.confirmed_lines)
+            fresh.confirmed_lines = lines_to_store
+            fresh.language = record.language
+            fresh.updated_at = record.updated_at
+            if fresh.status == "draft":
+                fresh.status = "in_progress"
+
+            if status_val is not None:
+                is_dup_lines = (
+                    effective_line_signature(lines_to_store)
+                    == effective_line_signature(fresh.last_checked_lines)
+                ) and not (is_final and status_val == "incomplete")
+                if not is_dup_lines and status_val != "unverified":
+                    fresh.attempt_count += 1
+                    if status_val in ("incorrect", "incomplete"):
+                        fresh.hint_progress = min(fresh.hint_progress + 1, hint_ladder_length)
+                    fresh.last_checked_lines = list(lines_to_store)
+            else:
+                fresh.attempt_count = record.attempt_count
+                fresh.hint_progress = record.hint_progress
+                fresh.last_checked_lines = list(record.last_checked_lines)
+
+            committed_response = deepcopy(response_data)
+            committed_response["attemptCount"] = fresh.attempt_count
+            committed_response["hintProgress"] = fresh.hint_progress
+            committed_response["hintLadderCompleted"] = fresh.hint_progress >= hint_ladder_length
+            committed_response["answerLocked"] = fresh.answer_locked
+
+            await self.save_attempt(fresh)
+            if request_id is not None:
+                self._idempotent_checks[(record.id, request_id)] = StoredIdempotentCheck(
+                    request_id=request_id,
+                    payload_hash=payload_hash,
+                    response_data=deepcopy(committed_response),
                 )
-
-        await self.save_attempt(record)
-        if request_id is not None:
-            self._idempotent_checks[(record.id, request_id)] = StoredIdempotentCheck(
-                request_id=request_id,
-                payload_hash=payload_hash,
-                response_data=deepcopy(response_data),
-            )
-        if record.mode == "class" and record.class_id and misconception_category:
-            await self.record_misconception(
-                class_id=record.class_id,
-                assignment_id=record.assignment_id,
-                student_id=record.owner_id,
-                category=misconception_category,
-            )
-        return False, None
+            if fresh.mode == "class" and fresh.class_id and misconception_category:
+                await self.record_misconception(
+                    class_id=fresh.class_id,
+                    assignment_id=fresh.assignment_id,
+                    student_id=fresh.owner_id,
+                    category=misconception_category,
+                )
+            return False, committed_response
 
     async def list_attempts_by_owner(
         self, owner_id: str, mode: AttemptMode

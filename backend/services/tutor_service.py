@@ -2,9 +2,12 @@
 
 import asyncio
 from collections import OrderedDict
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 import hashlib
 import json
 import logging
+import re
 from typing import Any, Callable, Literal
 
 from google import genai
@@ -192,33 +195,127 @@ class _WireGroundedFeedback(BaseModel):
     explanation: str
 
 
+_DISCLOSURE_PATTERNS = (
+    r"\b(?:the\s+)?(?:final\s+)?answer\s*(?:is|would\s+be|=|:)",
+    r"\b(?:the\s+)?(?:correct\s+)?solutions?\s*(?:is|are|would\s+be|=|:)",
+    r"\b(?:the\s+)?roots?\s*(?:is|are|would\s+be|=|:)",
+    r"\bvalue\s+of\s+[a-z]\s*(?:is|equals|=|:)",
+    r"\b[a-z]\s*(?:equals|becomes|gives)\s*[-+]?\d",
+    r"अंतिम\s*उत्तर",
+    r"सही\s*उत्तर",
+    r"उत्तर\s*(?:है|हैं|:|=)",
+    r"हल\s*(?:है|हैं|:|=)",
+    r"मूल\s*(?:है|हैं|:|=)",
+)
+
+_NUMBER_WORDS: dict[int, str] = {
+    0: "zero",
+    1: "one",
+    2: "two",
+    3: "three",
+    4: "four",
+    5: "five",
+    6: "six",
+    7: "seven",
+    8: "eight",
+    9: "nine",
+    10: "ten",
+    11: "eleven",
+    12: "twelve",
+}
+
+
+def _normalize_for_leak_check(raw: str) -> str:
+    normalized = (
+        raw.lower()
+        .replace("−", "-")
+        .replace("–", "-")
+        .replace("—", "-")
+        .replace("√", "sqrt")
+    )
+    return re.sub(r"\s+", " ", normalized).strip()
+
+
+def _parse_numeric_fraction(expr: str) -> Fraction | None:
+    cleaned = re.sub(r"\s+", "", expr)
+    if not cleaned:
+        return None
+    try:
+        if "/" in cleaned:
+            parts = cleaned.split("/")
+            if len(parts) != 2:
+                return None
+            num = Fraction(Decimal(parts[0]))
+            den = Fraction(Decimal(parts[1]))
+            if den == 0:
+                return None
+            return num / den
+        return Fraction(Decimal(cleaned))
+    except (InvalidOperation, ValueError, ZeroDivisionError):
+        return None
+
+
 def _contains_leaked_answer(
     text: str,
     *,
     forbidden_answer: str | None,
     visible_input_text: str,
 ) -> bool:
-    """Return True if generated feedback appears to reveal an unrevealed final root."""
+    """Defense-in-depth heuristic check for direct, equivalent, or indirect answer disclosure."""
     if not forbidden_answer or not text:
         return False
-    lower_text = text.lower()
-    lower_ans = forbidden_answer.lower().strip()
-    if lower_ans and lower_ans in lower_text:
+    norm_text = _normalize_for_leak_check(text)
+    norm_visible = _normalize_for_leak_check(visible_input_text)
+    compact_text = re.sub(r"\s+", "", norm_text)
+    compact_visible = re.sub(r"\s+", "", norm_visible)
+    norm_ans = _normalize_for_leak_check(forbidden_answer)
+
+    if norm_ans and norm_ans in norm_text:
         return True
-    if "=" in lower_ans:
-        var_part, vals_part = (p.strip() for p in lower_ans.split("=", 1))
+    for pat in _DISCLOSURE_PATTERNS:
+        if re.search(pat, norm_text):
+            return True
+
+    if "=" in norm_ans:
+        var_part, vals_part = (p.strip() for p in norm_ans.split("=", 1))
+        root_fractions: list[Fraction] = []
         for raw_val in vals_part.split(","):
             val = raw_val.strip()
             if not val:
                 continue
-            if f"{var_part} = {val}" in lower_text or f"{var_part}={val}" in lower_text:
-                if f"{var_part} = {val}" not in visible_input_text.lower() and f"{var_part}={val}" not in visible_input_text.lower():
+            compact_assign = f"{var_part}={re.sub(r'\\s+', '', val)}"
+            if compact_assign in compact_text and compact_assign not in compact_visible:
+                return True
+            if re.search(rf"\b{re.escape(var_part)}\s*(?:is|equals)\s*{re.escape(val)}\b", norm_text):
+                return True
+            if val not in norm_visible and (len(val) > 1 or val.isdigit()):
+                if re.search(rf"(?<![\w.]){re.escape(val)}(?![\w.])", norm_text):
                     return True
-            if val not in visible_input_text and (
-                len(val) > 1 or val.isdigit()
+            frac = _parse_numeric_fraction(val)
+            if frac is not None:
+                root_fractions.append(frac)
+                if frac.denominator == 1:
+                    num_int = int(frac.numerator)
+                    word = _NUMBER_WORDS.get(abs(num_int))
+                    if word is not None:
+                        signed_word = f"negative {word}" if num_int < 0 else word
+                        if signed_word not in norm_visible and re.search(
+                            rf"\b(?:is|are|equals|get|gets|gives|becomes?|answer|solution|root|roots)\s+{re.escape(signed_word)}\b",
+                            norm_text,
+                        ):
+                            return True
+
+        if root_fractions:
+            for match in re.finditer(
+                r"(?<![a-z0-9_.])(-?\d+(?:\.\d+)?(?:\s*/\s*-?\d+(?:\.\d+)?)?)(?![a-z0-9_])(?!\.\d)",
+                norm_text,
             ):
-                import re as _re
-                if _re.search(rf"(?<![\w.]){_re.escape(val)}(?![\w.])", lower_text):
+                token = match.group(1)
+                compact_tok = re.sub(r"\s+", "", token)
+                if compact_tok in compact_visible:
+                    continue
+                cand = _parse_numeric_fraction(token)
+                if cand is not None and any(cand == root for root in root_fractions):
                     return True
     return False
 

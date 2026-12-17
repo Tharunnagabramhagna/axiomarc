@@ -571,3 +571,49 @@ test('same-browser multi-tab session sync and role-mismatch error clarity', asyn
 
   await ctx.close()
 })
+
+test('live browser request_id lifecycle: retry reuse, edit rotation, and double-click protection', async ({
+  page,
+}) => {
+  await signUpStudent(page, `reqid-${Date.now()}`)
+
+  const sentIds: string[] = []
+  let abortRemaining = 1
+
+  await page.route('**/api/attempts/*/check', async (route) => {
+    const body = route.request().postDataJSON() as { request_id?: string } | null
+    if (body?.request_id) sentIds.push(body.request_id)
+    if (abortRemaining > 0) {
+      abortRemaining -= 1
+      await route.abort()
+      return
+    }
+    await route.continue()
+  })
+
+  await page.getByLabel('Type or paste your problem').fill('2x + 3 = 11')
+  await page.getByRole('button', { name: 'Confirm problem' }).click()
+  await page.getByLabel('Line 1', { exact: true }).fill('2x = 14')
+
+  // 1. Transient failure triggers auto-retry with the exact same request_id
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.locator('.wrong')).toContainText('Revisit line 1')
+  expect(sentIds.length).toBe(2)
+  expect(sentIds[0]).toBeTruthy()
+  expect(sentIds[1]).toBe(sentIds[0])
+
+  // 2. Edit line -> generates new request_id; double failure surfaces alert; manual retry reuses same request_id
+  await page.getByLabel('Line 1', { exact: true }).fill('2x = 15')
+  abortRemaining = 2
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  expect(sentIds.length).toBe(4)
+  expect(sentIds[2]).not.toBe(sentIds[0])
+  expect(sentIds[3]).toBe(sentIds[2])
+
+  // Manual retry without editing reuses sentIds[2] and succeeds
+  await page.getByRole('button', { name: 'Check steps', exact: true }).click()
+  await expect(page.locator('.wrong')).toContainText('Revisit line 1')
+  expect(sentIds.length).toBe(5)
+  expect(sentIds[4]).toBe(sentIds[2])
+})

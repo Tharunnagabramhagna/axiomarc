@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, Protocol
 
+from backend.services.math_parser import normalize_math_line
+
 AttemptMode = Literal["class", "private"]
 AttemptStatus = Literal["draft", "in_progress", "submitted"]
 ConfirmationStatus = Literal["awaiting_confirmation", "confirmed"]
@@ -50,6 +52,17 @@ class StoredIdempotentCheck:
     response_data: dict[str, object]
 
 
+def effective_line_signature(lines: list[str]) -> list[str]:
+    """Collapse consecutive repeated conclusions so boxed repeats don't count as new attempts."""
+    signature: list[str] = []
+    for idx, raw in enumerate(lines, start=1):
+        norm = normalize_math_line(raw, line_number=idx).normalized_text
+        if signature and norm == signature[-1]:
+            continue
+        signature.append(norm)
+    return signature
+
+
 class AttemptRepository(Protocol):
     """Interface that Ram's database/ layer implements for attempt persistence."""
 
@@ -82,10 +95,14 @@ class AttemptRepository(Protocol):
         is_correct: bool,
         misconception_category: str | None,
         hint: str | None,
+        checked_lines: list[str] | None = None,
+        status_val: str | None = None,
+        is_final: bool = False,
+        hint_ladder_length: int = 3,
     ) -> tuple[bool, dict[str, object] | None]:
         """Transactionally persist attempt updates and StepCheck idempotency record.
 
-        Returns (was_duplicate, stored_response_data_if_duplicate).
+        Returns (was_duplicate, stored_or_committed_response_data).
         """
         ...
 

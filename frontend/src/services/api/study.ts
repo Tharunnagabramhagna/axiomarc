@@ -411,6 +411,7 @@ export const study = {
     language: Language,
     signal: AbortSignal,
     isFinal = false,
+    requestId = randomId(),
   ): Promise<Feedback> {
     let result: Feedback
     if (fixtureMode) {
@@ -421,13 +422,24 @@ export const study = {
         signal,
       )
     } else {
-      const raw = await request(
-        '/api/attempts/' + encodeURIComponent(id) + '/check',
-        'POST',
-        liveCheck,
-        { request_id: randomId(), lines, language, isFinal },
-        signal,
-      )
+      const payload = { request_id: requestId, lines, language, isFinal }
+      const url = '/api/attempts/' + encodeURIComponent(id) + '/check'
+      let raw: z.infer<typeof liveCheck>
+      try {
+        raw = await request(url, 'POST', liveCheck, payload, signal)
+      } catch (err) {
+        const transient =
+          err instanceof ApiError &&
+          (err.code === 'offline' ||
+            err.code === 'timeout' ||
+            err.status === 502 ||
+            err.status === 503 ||
+            err.status === 504)
+        if (!transient || signal.aborted) throw err
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        if (signal.aborted) throw err
+        raw = await request(url, 'POST', liveCheck, payload, signal)
+      }
       if (raw.status === 'unverified') {
         result = {
           status: 'unsupported',

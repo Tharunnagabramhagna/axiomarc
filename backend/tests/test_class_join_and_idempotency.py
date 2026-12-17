@@ -1,5 +1,6 @@
 """Tests for request_id idempotency, grounded Gemini hints, and class join error semantics."""
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +12,15 @@ from sqlalchemy import func, select
 from backend.core.config import Settings
 from backend.dependencies import get_session_factory, get_tutor_service
 from backend.main import create_app
-from backend.services.tutor_service import TutorService
+from backend.schemas.attempts import (
+    AttemptCheckRequest,
+    AttemptConfirmRequest,
+    AttemptCreateRequest,
+)
+from backend.services.attempt_service import AttemptService
+from backend.services.database_repository import DatabaseAttemptRepository
+from backend.services.tutor_service import TutorService, _contains_leaked_answer
+from database.connection import normalize_database_url
 from database.models import Membership, StepCheck
 
 
@@ -313,3 +322,122 @@ def test_gemini_grounded_feedback_respects_sympy_and_blocks_answer_leaks(
     assert c3.json()["status"] == "incorrect"
     assert c3.json()["hint"]
     assert models.calls == 3
+
+
+def test_concurrent_distinct_checks_do_not_lose_attempt_count(tmp_path: Path) -> None:
+    db_file = tmp_path / "concurrent_checks.db"
+    settings = Settings(
+        app_env="development",
+        database_url=f"sqlite:///{db_file.as_posix()}",
+        cors_origins=["http://localhost:5173"],
+    )
+    app = create_app(settings=settings)
+    client = TestClient(app)
+    assert (
+        client.post(
+            "/api/auth/register",
+            json={
+                "name": "Concurrent Student",
+                "email": "concurrent@school.edu",
+                "password": "student-password-1",
+                "role": "student",
+            },
+        ).status_code
+        == 201
+    )
+    user_id = str(client.get("/api/me").json()["id"])
+
+    sf = get_session_factory(settings)
+    repo = DatabaseAttemptRepository(sf)
+    service = AttemptService(repo, repo)
+
+    async def _run_concurrent() -> tuple[int, int, int, int]:
+        created = await service.create_attempt(
+            user_id,
+            AttemptCreateRequest(
+                mode="private",
+                problemText="2x+3=11",
+                equations=["2x+3=11"],
+            ),
+        )
+        await service.confirm_attempt(
+            created.id,
+            user_id,
+            AttemptConfirmRequest(
+                problemText="2x+3=11",
+                equations=["2x+3=11"],
+                lines=["2x+3=11", "2x=14"],
+            ),
+        )
+        r1, r2 = await asyncio.gather(
+            service.check_attempt(
+                created.id,
+                user_id,
+                AttemptCheckRequest(
+                    request_id="concurrent-req-1",
+                    lines=["2x+3=11", "2x=14"],
+                    language="en",
+                ),
+            ),
+            service.check_attempt(
+                created.id,
+                user_id,
+                AttemptCheckRequest(
+                    request_id="concurrent-req-2",
+                    lines=["2x+3=11", "2x=15"],
+                    language="en",
+                ),
+            ),
+        )
+        loaded = await service.get_attempt(created.id, user_id)
+        return r1.attemptCount, r2.attemptCount, loaded.attemptCount, loaded.hintProgress
+
+    c1, c2, final_count, final_hints = asyncio.run(_run_concurrent())
+    assert {c1, c2} == {1, 2}
+    assert final_count == 2
+    assert final_hints == 2
+    with sf() as db:
+        step_checks = db.scalar(select(func.count(StepCheck.id)))
+        assert step_checks == 2
+
+
+def test_leak_guard_rejects_equivalent_expressions_unicode_and_indirect_disclosures() -> None:
+    visible = "2x + 3 = 11\n2x = 14"
+    assert _contains_leaked_answer(
+        "Dividing gives 8/2 on the right side.",
+        forbidden_answer="x = 4",
+        visible_input_text=visible,
+    )
+    assert _contains_leaked_answer(
+        "Notice you get 4.0 after subtracting.",
+        forbidden_answer="x = 4",
+        visible_input_text=visible,
+    )
+    assert _contains_leaked_answer(
+        "So x equals four here.",
+        forbidden_answer="x = 4",
+        visible_input_text=visible,
+    )
+    assert _contains_leaked_answer(
+        "अंतिम उत्तर निकालने पर मान मिलता है।",
+        forbidden_answer="x = 4",
+        visible_input_text=visible,
+    )
+    assert _contains_leaked_answer(
+        "Look closely: x = −3 solves it.",
+        forbidden_answer="x = -3",
+        visible_input_text="x + 3 = 0\nx = 3",
+    )
+    assert _contains_leaked_answer(
+        "Try evaluating 1.5.",
+        forbidden_answer="x = 3/2",
+        visible_input_text="2x = 3",
+    )
+    assert not _contains_leaked_answer(
+        "Check the operation you used to remove +3 from the left side.",
+        forbidden_answer="x = 4",
+        visible_input_text=visible,
+    )
+    assert normalize_database_url("postgres://user:pass@host/db").startswith(
+        "postgresql+psycopg://"
+    )
