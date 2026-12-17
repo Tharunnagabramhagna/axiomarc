@@ -6,7 +6,7 @@ import time
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.core.config import Settings, get_settings
@@ -14,6 +14,9 @@ from backend.core.errors import register_exception_handlers
 from backend.core.logging import configure_logging
 from backend.dependencies import get_session_factory
 from backend.routers import attempts, auth, classes, health, history, insights, tutor
+
+_MAX_EXTRACT_CONTENT_LENGTH = 11 * 1024 * 1024  # 10 MB image + multipart overhead
+_UNSAFE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -50,6 +53,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.middleware("http")
     async def log_requests(request: Request, call_next):
         start = time.perf_counter()
+        if (
+            request.method == "POST"
+            and request.url.path == "/api/tutor/extract"
+        ):
+            raw_len = request.headers.get("content-length")
+            if raw_len and raw_len.isdigit() and int(raw_len) > _MAX_EXTRACT_CONTENT_LENGTH:
+                return JSONResponse(
+                    status_code=413,
+                    content={
+                        "error": {
+                            "code": "FILE_TOO_LARGE",
+                            "message": "Uploaded image exceeds the 10 MB limit.",
+                            "details": [],
+                        }
+                    },
+                )
+
+        if (
+            request.method in _UNSAFE_HTTP_METHODS
+            and resolved_settings.session_cookie_name in request.cookies
+        ):
+            origin = request.headers.get("origin")
+            if origin:
+                normalized_origin = origin.rstrip("/")
+                allowed_origins = {o.rstrip("/") for o in resolved_settings.cors_origins}
+                allowed_origins.add(f"{request.url.scheme}://{request.url.netloc}".rstrip("/"))
+                fwd_host = request.headers.get("x-forwarded-host")
+                if fwd_host:
+                    fwd_proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+                    allowed_origins.add(f"{fwd_proto}://{fwd_host.split(',')[0].strip()}".rstrip("/"))
+                if normalized_origin not in allowed_origins:
+                    return JSONResponse(
+                        status_code=403,
+                        content={
+                            "error": {
+                                "code": "CSRF_ORIGIN_MISMATCH",
+                                "message": "Cross-site state-changing request rejected.",
+                                "details": [],
+                            }
+                        },
+                    )
+
         response = await call_next(request)
         if request.url.path.startswith("/api"):
             response.headers.setdefault("Cache-Control", "no-store")

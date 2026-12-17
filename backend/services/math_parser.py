@@ -15,6 +15,7 @@ _MAX_LINE_LENGTH = 240
 _MAX_EXPONENT = 6
 _MAX_PAREN_DEPTH = 12
 _MAX_NUMBER_DIGITS = 24
+_MAX_NUMERIC_BITS = 128
 _MAX_AST_NODES = 150
 _MAX_COMPLEXITY_DEGREE = 12
 _ALLOWED_VARIABLES = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -268,6 +269,20 @@ def _tokenize(text: str) -> list[_Token]:
     return tokens
 
 
+def _guard_numeric(expr: sp.Expr) -> sp.Expr:
+    """Reject oversized exact integers or rationals before expensive arithmetic."""
+    if isinstance(expr, sp.Integer):
+        if abs(int(expr)).bit_length() > _MAX_NUMERIC_BITS:
+            raise UnsupportedMathError("Numeric magnitude exceeds supported range.")
+    elif isinstance(expr, sp.Rational):
+        if (
+            abs(int(expr.p)).bit_length() > _MAX_NUMERIC_BITS
+            or abs(int(expr.q)).bit_length() > _MAX_NUMERIC_BITS
+        ):
+            raise UnsupportedMathError("Rational magnitude exceeds supported range.")
+    return expr
+
+
 def _check_expr_complexity(expr: sp.Expr) -> None:
     """Reject overly deep or high-degree ASTs before SymPy calls sp.expand()."""
     nodes = 0
@@ -334,7 +349,7 @@ class _Parser:
         while (tok := self._peek()) is not None and tok.kind == "OP" and tok.value in ("+", "-"):
             self._consume()
             right = self._parse_mul_div()
-            left = left + right if tok.value == "+" else left - right
+            left = _guard_numeric(left + right if tok.value == "+" else left - right)
         return left
 
     def _starts_implicit_factor(self, tok: _Token | None) -> bool:
@@ -348,15 +363,15 @@ class _Parser:
                 self._consume()
                 right = self._parse_unary()
                 if tok.value == "*":
-                    left = left * right
+                    left = _guard_numeric(left * right)
                 else:
                     if right == 0:
                         raise UnsupportedMathError("Division by zero is undefined.")
-                    left = left / right
+                    left = _guard_numeric(left / right)
             elif self._starts_implicit_factor(tok):
                 # Support implicit multiplication like 2x, 2(x+3), (x-2)(x-3), 2√3
                 right = self._parse_unary()
-                left = left * right
+                left = _guard_numeric(left * right)
             else:
                 break
         return left
@@ -380,7 +395,16 @@ class _Parser:
             exp_val = int(exp_expr)
             if exp_val < 0 or exp_val > _MAX_EXPONENT:
                 raise UnsupportedMathError("Exponent out of supported range.")
-            return sp.Pow(base, exp_val)
+            if isinstance(base, sp.Integer) and exp_val > 1:
+                if abs(int(base)).bit_length() * exp_val > _MAX_NUMERIC_BITS:
+                    raise UnsupportedMathError("Numeric exponentiation exceeds supported range.")
+            elif isinstance(base, sp.Rational) and exp_val > 1:
+                if (
+                    abs(int(base.p)).bit_length() * exp_val > _MAX_NUMERIC_BITS
+                    or abs(int(base.q)).bit_length() * exp_val > _MAX_NUMERIC_BITS
+                ):
+                    raise UnsupportedMathError("Rational exponentiation exceeds supported range.")
+            return _guard_numeric(sp.Pow(base, exp_val))
         return base
 
     def _parse_primary(self) -> sp.Expr:
