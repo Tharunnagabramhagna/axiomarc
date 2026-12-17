@@ -1,6 +1,9 @@
 
 <!-- ============================================================ -->
+<!--                                                              -->
 <!--                  AXIOMARC | CRIMSON EDITION                  -->
+<!--           Reasoning First. Understanding Always.             -->
+<!--                                                              -->
 <!-- ============================================================ -->
 
 <div align="center">
@@ -680,7 +683,7 @@ AxiomArc's engineering approach emphasizes responsible educational assistance an
 
 <img src="https://img.shields.io/badge/Authentication-Session_Based-991B1B?style=flat-square" alt="Authentication"/>
 <img src="https://img.shields.io/badge/Access-Role_Based-DC2626?style=flat-square" alt="Access Control"/>
-<img src="https://img.shields.io/badge/Privacy-By_Design-27272A?style=flat-square" alt="Privacy"/>
+<img src="https://img.shields.io/badge/Privacy-Focused_Design-27272A?style=flat-square" alt="Privacy"/>
 
 </div>
 
@@ -1069,60 +1072,79 @@ The long-term vision is to make intelligent educational assistance a tool for de
 
 <table>
 <tr>
-<td align="center" width="25%">
+
+<td align="center" valign="top" width="25%">
 <a href="https://github.com/Tharunnagabramhagna">
-<img src="https://github.com/Tharunnagabramhagna.png?size=150" width="100" alt="Tharun"/>
+<img src="https://github.com/Tharunnagabramhagna.png?size=150" width="100" height="100" alt="Tharun"/>
 <br/><br/>
 <b>Tharun</b>
 </a>
 <br/>
-<sub>Frontend Engineering</sub>
+<sub>Frontend</sub>
+<br/>
+<sub>Engineering</sub>
 <br/><br/>
 <a href="https://github.com/Tharunnagabramhagna">
-<img src="https://img.shields.io/badge/GitHub-991B1B?style=flat-square&logo=github&logoColor=white" alt="GitHub"/>
+<img src="https://img.shields.io/badge/GitHub-991B1B?style=flat-square&logo=github&logoColor=white" alt="Tharun GitHub"/>
 </a>
 </td>
-<td align="center" width="25%">
+
+<td align="center" valign="top" width="25%">
 <a href="https://github.com/sowjanyasivvala-dot">
-<img src="https://github.com/sowjanyasivvala-dot.png?size=150" width="100" alt="Sowjanya"/>
+<img src="https://github.com/sowjanyasivvala-dot.png?size=150" width="100" height="100" alt="Sowjanya"/>
 <br/><br/>
 <b>Sowjanya</b>
 </a>
 <br/>
-<sub>Backend Engineering</sub>
+<sub>Backend</sub>
+<br/>
+<sub>Engineering</sub>
 <br/><br/>
 <a href="https://github.com/sowjanyasivvala-dot">
-<img src="https://img.shields.io/badge/GitHub-991B1B?style=flat-square&logo=github&logoColor=white" alt="GitHub"/>
+<img src="https://img.shields.io/badge/GitHub-991B1B?style=flat-square&logo=github&logoColor=white" alt="Sowjanya GitHub"/>
 </a>
 </td>
-<td align="center" width="25%">
-<a href="https://github.com/rrrram-bit">
-<img src="https://github.com/rrrram-bit.png?size=150" width="100" alt="Ram"/>
+
+<td align="center" valign="top" width="25%">
+<a href="https://github.com/rrrrram-bit">
+<img src="https://github.com/rrrrram-bit.png?size=150" width="100" height="100" alt="Ram"/>
 <br/><br/>
 <b>Ram</b>
 </a>
 <br/>
-<sub>Database Engineering</sub>
+<sub>Database</sub>
+<br/>
+<sub>Engineering</sub>
 <br/><br/>
-<a href="https://github.com/rrrram-bit">
-<img src="https://img.shields.io/badge/GitHub-991B1B?style=flat-square&logo=github&logoColor=white" alt="GitHub"/>
+<a href="https://github.com/rrrrram-bit">
+<img src="https://img.shields.io/badge/GitHub-991B1B?style=flat-square&logo=github&logoColor=white" alt="Ram GitHub"/>
 </a>
 </td>
-<td align="center" width="25%">
+
+<td align="center" valign="top" width="25%">
 <a href="https://github.com/sonic-08">
-<img src="https://github.com/sonic-08.png?size=150" width="100" alt="Surya"/>
+<img src="https://github.com/sonic-08.png?size=150" width="100" height="100" alt="Surya"/>
 <br/><br/>
 <b>Surya</b>
 </a>
 <br/>
-<sub>Integration & QA</sub>
+<sub>Integration &</sub>
+<br/>
+<sub>Quality Assurance</sub>
 <br/><br/>
 <a href="https://github.com/sonic-08">
-<img src="https://img.shields.io/badge/GitHub-991B1B?style=flat-square&logo=github&logoColor=white" alt="GitHub"/>
+<img src="https://img.shields.io/badge/GitHub-991B1B?style=flat-square&logo=github&logoColor=white" alt="Surya GitHub"/>
 </a>
 </td>
+
 </tr>
 </table>
+
+<br/>
+
+<a href="https://github.com/Tharunnagabramhagna/axiomarc/graphs/contributors">
+<img src="https://img.shields.io/badge/EXPLORE_ALL_CONTRIBUTORS-18181B?style=for-the-badge&logo=github&logoColor=white" alt="All Contributors"/>
+</a>
 
 </div>
 
