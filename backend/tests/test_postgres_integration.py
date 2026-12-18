@@ -207,8 +207,10 @@ def test_postgres_migrations_capacity_concurrency_and_row_locks() -> None:
 
     # Verify DB count + PG index query plan directly
     with sf() as db:
-        cid = db.scalar(select(Class.id).where(Class.public_id == target_id))
-        assert cid is not None
+        cls_row = db.scalar(select(Class).where(Class.public_id == target_id))
+        assert cls_row is not None
+        cid = cls_row.id
+        target_code = cls_row.join_code
         assert db.scalar(select(func.count(Membership.id)).where(Membership.class_id == cid)) == 100
         plan_lines = db.execute(
             text("EXPLAIN SELECT * FROM classes WHERE join_code = 'ARCNONEXIST'")
@@ -228,7 +230,7 @@ def test_postgres_migrations_capacity_concurrency_and_row_locks() -> None:
     with sf() as db:
         cid = db.scalar(select(Class.id).where(Class.public_id == target_id))
         enrolled_uid = db.scalar(
-            select(Membership.user_id).where(Membership.class_id == cid).order_by(Membership.id.asc()).limit(1)
+            select(Membership.student_id).where(Membership.class_id == cid).order_by(Membership.id.asc()).limit(1)
         )
         race_tok = generate_session_token()
         db.add(DbSession(user_id=enrolled_uid, token_hash=hash_session_token(race_tok), expires_at=expires))
@@ -272,11 +274,14 @@ def test_postgres_migrations_capacity_concurrency_and_row_locks() -> None:
             )
             assert all(r.status_code in (200, 409) for r in (res_chk, res_rev, res_sub))
             assert res_sub.status_code == 200
-            assert res_sub.json()["submitted"] is True
+            assert res_sub.json()["status"] == "submitted"
 
     asyncio.run(_run_pg_attempt_race())
 
     # 4. Upgrade path from earlier Alembic revision (1ef9d92d240a -> head) on PostgreSQL
+    with sf() as db:
+        db.get_bind().dispose()
+    _build_session_factory.cache_clear()
     _reset_pg_schema(pg_url)
     up_old = subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "1ef9d92d240a"],
