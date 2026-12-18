@@ -33,6 +33,10 @@ test('full-stack live browser E2E: teacher, student, SymPy step verification, re
   if (await skip.isVisible()) await skip.click()
   await page.getByRole('link', { name: 'Continue as Teacher' }).click()
   await page.getByRole('tab', { name: 'Create account' }).click()
+  await expect(page).toHaveURL(/\/teacher\/sign-up$/)
+  await expect(
+    page.getByRole('heading', { name: 'Teacher account' }),
+  ).toBeVisible()
   await page.getByLabel('Full name').fill('Meera Rao')
   await page.getByLabel('Email').fill(teacherEmail)
   await page.getByLabel('Password', { exact: true }).fill('TeacherPass123!')
@@ -204,12 +208,18 @@ test('photo OCR review with uncertain symbol, timeout fallback, notebook repeat,
 
   const notebookPath =
     'C:/Users/tarun/.gemini/antigravity/brain/64f9dbaf-2633-4d63-a087-2cfc72225c7c/.user_uploaded/media_1797495870935_6c2e9365.jpg'
-  const fallbackPath = 'frontend/public/icons/favicon-192x192.png'
-  const photoBuffer = readFileSync(
-    existsSync(notebookPath) ? notebookPath : fallbackPath,
-  )
-  const photoName = existsSync(notebookPath) ? 'notebook.jpg' : 'photo.png'
-  const photoMime = existsSync(notebookPath) ? 'image/jpeg' : 'image/png'
+  const fallbackPath = [
+    'frontend/public/icons/favicon-192x192.png',
+    'public/icons/favicon-192x192.png',
+    '../../frontend/public/icons/favicon-192x192.png',
+  ].find((candidate) => existsSync(candidate))
+  if (!fallbackPath) {
+    throw new Error(`Missing test fallback icon from cwd=${process.cwd()}`)
+  }
+  const useNotebook = !process.env.CI && existsSync(notebookPath)
+  const photoBuffer = readFileSync(useNotebook ? notebookPath : fallbackPath)
+  const photoName = useNotebook ? 'notebook.jpg' : 'photo.png'
+  const photoMime = useNotebook ? 'image/jpeg' : 'image/png'
 
   let extractCalls = 0
   await page.route('**/api/tutor/extract', async (route) => {
