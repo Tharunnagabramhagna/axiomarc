@@ -215,4 +215,86 @@ def test_postgres_migrations_capacity_concurrency_and_row_locks() -> None:
         ).scalars().all()
         assert plan_lines
 
+    # 3. Forced join_code collision rollback & retry on PostgreSQL + check/reveal/submit race
+    from unittest.mock import patch
+
+    seq = iter([target_code, target_code, "ARC9Z8Y7X6"])
+    with patch("backend.routers.classes._generate_candidate_code", side_effect=lambda: next(seq)):
+        retry_cls = teacher_client.post("/api/classes", json={"name": "PG Retry", "maxStudents": 100})
+    assert retry_cls.status_code == 201
+    assert retry_cls.json()["code"] == "ARC9Z8Y7X6"
+
+    # Ensure deterministic enrolled student session for concurrent check + reveal + submit
+    with sf() as db:
+        cid = db.scalar(select(Class.id).where(Class.public_id == target_id))
+        enrolled_uid = db.scalar(
+            select(Membership.user_id).where(Membership.class_id == cid).order_by(Membership.id.asc()).limit(1)
+        )
+        race_tok = generate_session_token()
+        db.add(DbSession(user_id=enrolled_uid, token_hash=hash_session_token(race_tok), expires_at=expires))
+        assign_pub_id = db.scalar(select(Assignment.public_id).where(Assignment.class_id == cid))
+        db.commit()
+
+    async def _run_pg_attempt_race() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver", timeout=30.0
+        ) as ac:
+            att2 = await ac.post(
+                "/api/attempts/task",
+                headers={"Cookie": f"axiomarc_session={race_tok}"},
+                json={"task": f"{assign_pub_id}:0"},
+            )
+            assert att2.status_code == 200
+            att2_id = att2.json()["id"]
+            # Check if previous attempts ran on this user or start from current count
+            for n, wrong in enumerate(["2x = 99", "2x = 98", "2x = 97"], start=1):
+                chk = await ac.post(
+                    f"/api/attempts/{att2_id}/check",
+                    headers={"Cookie": f"axiomarc_session={race_tok}"},
+                    json={"request_id": f"pg-race-seed-{n}", "lines": [wrong], "language": "en"},
+                )
+                assert chk.status_code == 200
+            res_chk, res_rev, res_sub = await asyncio.gather(
+                ac.post(
+                    f"/api/attempts/{att2_id}/check",
+                    headers={"Cookie": f"axiomarc_session={race_tok}"},
+                    json={"request_id": "pg-race-check", "lines": ["2x = 96"], "language": "en"},
+                ),
+                ac.post(
+                    f"/api/attempts/{att2_id}/reveal",
+                    headers={"Cookie": f"axiomarc_session={race_tok}"},
+                    json={"confirm": True},
+                ),
+                ac.post(
+                    f"/api/attempts/{att2_id}/submit",
+                    headers={"Cookie": f"axiomarc_session={race_tok}"},
+                ),
+            )
+            assert all(r.status_code in (200, 409) for r in (res_chk, res_rev, res_sub))
+            assert res_sub.status_code == 200
+            assert res_sub.json()["submitted"] is True
+
+    asyncio.run(_run_pg_attempt_race())
+
+    # 4. Upgrade path from earlier Alembic revision (1ef9d92d240a -> head) on PostgreSQL
+    _reset_pg_schema(pg_url)
+    up_old = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "1ef9d92d240a"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert up_old.returncode == 0, up_old.stderr or up_old.stdout
+    up_head = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert up_head.returncode == 0, up_head.stderr or up_head.stdout
+
     _build_session_factory.cache_clear()

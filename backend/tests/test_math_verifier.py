@@ -392,3 +392,46 @@ def test_property_based_linear_and_quadratic_equivalences() -> None:
         # Wrong factor -> flag exact line 2
         q_bad = verify_steps([expanded, f"(x - ({r1 + 1}))(x - ({r2})) = 0"], language="en")
         assert q_bad.status == "incorrect" and q_bad.first_wrong_line == 2
+
+
+def test_fast_complex_roots_differential_equivalence() -> None:
+    import sympy as sp
+    from backend.services.math_verifier import _fast_complex_roots
+
+    x = sp.Symbol("x")
+    expressions: list[sp.Expr] = [
+        x - 4,
+        2 * x + 3 - 11,
+        x**2 - 5 * x + 6,
+        (x - 3) ** 2,
+        4 * x**2 - 12 * x + 9,
+        x**2 + 1,
+        x**2 - 2,
+        x**2 - sp.Rational(1, 4),
+        sp.Rational(1, 3) * x**2 + sp.Rational(2, 5) * x - sp.Rational(1, 7),
+        0 * x**2 + 2 * x - 6,
+        0 * x**2 + 0 * x + 5,
+        sp.Integer(0),
+        sp.sqrt(2) * x**2 - sp.sqrt(8) * x + sp.sqrt(2),
+        (x - sp.sqrt(3)) * (x + sp.sqrt(5)),
+        1 / x - 2,
+        x**2 - 1 / (x - 1),
+        sp.sqrt(x) - 3,
+        sp.sqrt(x + 1) + x - 5,
+        (x**2 - 1) / (x - 1),
+    ]
+    coeffs = [sp.Integer(k) for k in (-3, -1, 0, 1, 2)] + [sp.Rational(1, 2), sp.sqrt(2)]
+    for a in coeffs:
+        for b in coeffs[:5]:
+            for c in coeffs[:5]:
+                expressions.append(sp.expand(a * x**2 + b * x + c))
+
+    for expr in expressions:
+        fast = _fast_complex_roots(expr, x)
+        slow = sp.solveset(expr, x, sp.S.Complexes)
+        if fast == slow:
+            continue
+        assert isinstance(fast, sp.FiniteSet) and isinstance(slow, sp.FiniteSet)
+        assert len(fast) == len(slow)
+        for r1 in fast:
+            assert any(sp.simplify(r1 - r2) == 0 for r2 in slow)

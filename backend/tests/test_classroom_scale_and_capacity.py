@@ -1005,7 +1005,7 @@ def test_scenario_c_1200_concurrent_enrollments_and_100k_volume_queries(tmp_path
         conn.execute(DbSession.__table__.insert(), sess_rows)
         db.commit()
 
-    async def _join_1200() -> None:
+    async def _join_1200() -> int:
         sem = asyncio.Semaphore(60)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver", timeout=60.0
@@ -1025,8 +1025,10 @@ def test_scenario_c_1200_concurrent_enrollments_and_100k_volume_queries(tmp_path
             assert len(full) == 200
             assert all(r.json()["error"]["code"] == "CLASSROOM_FULL" for r in full)
             assert all(r.status_code < 500 for r in resps)
+            return next(i for i, r in enumerate(resps) if r.status_code == 200)
 
-    asyncio.run(_join_1200())
+    winner_idx = asyncio.run(_join_1200())
+    winner_name = f"SC {winner_idx:04d}"
 
     # Verify DB count + roster search across 1,000 enrolled students
     with sf() as db:
@@ -1038,11 +1040,13 @@ def test_scenario_c_1200_concurrent_enrollments_and_100k_volume_queries(tmp_path
     assert roster_p1.json()["studentCount"] == 1000
     assert roster_p1.json()["total"] == 1000
 
-    roster_search = tc_teacher.get(f"/api/classes/{big_cls['id']}/students?page=1&pageSize=20&q=SC%200999")
+    roster_search = tc_teacher.get(
+        f"/api/classes/{big_cls['id']}/students?page=1&pageSize=20&q={winner_name.replace(' ', '%20')}"
+    )
     assert roster_search.status_code == 200
     assert roster_search.json()["studentCount"] == 1000
     assert roster_search.json()["total"] == 1
-    assert roster_search.json()["items"][0]["name"] == "SC 0999"
+    assert roster_search.json()["items"][0]["name"] == winner_name
 
     # Seed 100,000 synthetic users + 2,000 classes into the same DB and verify indexed O(log N) lookups
     with sf() as db:
@@ -1172,3 +1176,27 @@ def test_active_rate_limit_bucket_survives_noise_eviction_and_roster_search(tmp_
     r_wild = tc.get(f"/api/classes/{room['id']}/students?q=%25")
     assert r_wild.status_code == 200
     assert r_wild.json()["total"] == 1
+
+
+def test_rate_limiter_pinned_saturation_and_school_nat_recovery() -> None:
+    import time
+    from backend.core.rate_limit import SlidingWindowRateLimiter
+
+    # Strict max_buckets bound even when all buckets are pinned in-flight
+    lim = SlidingWindowRateLimiter(max_buckets=4)
+    for i in range(4):
+        assert lim.record_and_check(f"pinned_{i}", limit=5)[0] is True
+        assert lim.acquire_in_flight(((f"pinned_{i}", 5),))[0] is True
+    allowed, retry_after = lim.record_and_check("overflow_key", limit=5)
+    assert allowed is False and retry_after >= 1
+    assert lim.bucket_count() == 4
+    for i in range(4):
+        lim.release_in_flight(((f"pinned_{i}", 5),), record_failure=False)
+
+    # School NAT IP saturation (window expiry allows valid new users to recover)
+    nat = SlidingWindowRateLimiter(max_buckets=20)
+    for _ in range(10):
+        assert nat.record_and_check("ip:nat-school", limit=10, window_seconds=0.05)[0] is True
+    assert nat.record_and_check("ip:nat-school", limit=10, window_seconds=0.05)[0] is False
+    time.sleep(0.08)
+    assert nat.record_and_check("ip:nat-school", limit=10, window_seconds=0.05)[0] is True

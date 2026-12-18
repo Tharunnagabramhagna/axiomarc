@@ -151,6 +151,10 @@ class SlidingWindowRateLimiter:
                 bucket = self._buckets.get(key)
                 if bucket is None:
                     self._evict_if_full(cutoff)
+                    if len(self._buckets) >= self._max_buckets:
+                        blocked = True
+                        max_retry = max(max_retry, 1)
+                        continue
                     bucket = deque()
                     self._buckets[key] = bucket
                 else:
@@ -180,6 +184,8 @@ class SlidingWindowRateLimiter:
             bucket = self._buckets.get(key)
             if bucket is None:
                 self._evict_if_full(cutoff)
+                if len(self._buckets) >= self._max_buckets:
+                    return False, 1
                 bucket = deque()
                 self._buckets[key] = bucket
             else:
