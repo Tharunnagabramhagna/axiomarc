@@ -209,6 +209,16 @@ function Editor({
   function insertSymbol(symbol: string) {
     if (locked) return
     const target = activeTarget.current
+    const canRestoreFocus = (el: HTMLElement | null) => {
+      if (!el) return false
+      const active = document.activeElement
+      return (
+        active === el ||
+        active === document.body ||
+        active === null ||
+        active.classList.contains('symbol-btn')
+      )
+    }
     if (target.kind === 'problem' && target.el) {
       const el = target.el
       const start = el.selectionStart ?? work.problem.length
@@ -217,6 +227,7 @@ function Editor({
         work.problem.slice(0, start) + symbol + work.problem.slice(end)
       change({ ...work, problem: nextText })
       requestAnimationFrame(() => {
+        if (!canRestoreFocus(el)) return
         el.focus()
         const pos = start + symbol.length
         el.setSelectionRange(pos, pos)
@@ -230,6 +241,7 @@ function Editor({
       const nextStep = stepDraft.slice(0, start) + symbol + stepDraft.slice(end)
       setStepDraft(nextStep)
       requestAnimationFrame(() => {
+        if (!canRestoreFocus(el)) return
         el.focus()
         const pos = start + symbol.length
         el.setSelectionRange(pos, pos)
@@ -250,7 +262,7 @@ function Editor({
       lines: work.lines.map((l, i) => (i === idx ? nextLine : l)),
     })
     requestAnimationFrame(() => {
-      if (input) {
+      if (input && canRestoreFocus(input)) {
         input.focus()
         const pos = start + symbol.length
         input.setSelectionRange(pos, pos)
@@ -258,8 +270,8 @@ function Editor({
     })
   }
 
-  function appendStepFromComposer() {
-    const clean = stepDraft.trim()
+  function appendStepFromComposer(rawValue?: string) {
+    const clean = (rawValue ?? stepInputRef.current?.value ?? stepDraft).trim()
     if (!clean || locked) return
     const nextLines =
       work.lines.length === 1 && !(work.lines[0] ?? '').trim()
@@ -1030,7 +1042,7 @@ function Editor({
                           !e.nativeEvent.isComposing
                         ) {
                           e.preventDefault()
-                          appendStepFromComposer()
+                          appendStepFromComposer(e.currentTarget.value)
                         }
                       }}
                       onChange={(e) => setStepDraft(e.target.value)}
@@ -1040,7 +1052,7 @@ function Editor({
                     <button
                       type="button"
                       className="btn secondary composer-mini-btn"
-                      onClick={appendStepFromComposer}
+                      onClick={() => appendStepFromComposer()}
                       aria-label={t('Append step', 'चरण जोड़ें')}
                     >
                       <Plus />

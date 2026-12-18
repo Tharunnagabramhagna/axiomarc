@@ -228,6 +228,7 @@ test('phase 7 and 10 composer step entry, symbol insertion, no top clipping, and
   })
   const stepBox = page.getByLabel('Add next working step')
   await stepBox.fill('x² = -3')
+  await expect(stepBox).toHaveValue('x² = -3')
   await stepBox.press('Enter')
   await expect(page.getByLabel('Line 2', { exact: true })).toHaveValue(
     'x² = -3',
