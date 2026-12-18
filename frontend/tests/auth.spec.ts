@@ -91,6 +91,7 @@ test('get started intro skip, role selection, honest signup, and server-authorit
   await page.getByLabel('Email').fill('student@example.test')
   await page.getByLabel('Password', { exact: true }).fill('learn-demo')
   await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.locator('.workspace')).toBeVisible()
   const cont = page.getByRole('button', { name: 'Continue' })
   if (await cont.count()) await cont.click()
   await expect(page).toHaveURL(/\/student$/)
