@@ -4,6 +4,7 @@ import { Link, NavLink, useLocation } from 'react-router'
 import {
   Activity,
   BookOpen,
+  BrainCircuit,
   ChartColumn,
   GraduationCap,
   History,
@@ -116,6 +117,11 @@ export function Shell({
     ? [
         { to: '/student', icon: LayoutGrid, label: t('Overview', 'होम') },
         { to: '/practice', icon: PenLine, label: t('Practice', 'अभ्यास') },
+        {
+          to: '/learning-dna',
+          icon: BrainCircuit,
+          label: t('Learning DNA', 'लर्निंग DNA'),
+        },
         { to: '/classes', icon: Users, label: t('Classes', 'कक्षाएँ') },
         { to: '/history', icon: History, label: t('History', 'इतिहास') },
         { to: '/profile', icon: Settings, label: t('Settings', 'सेटिंग्स') },
@@ -123,6 +129,11 @@ export function Shell({
     : [
         { to: '/teacher', icon: LayoutGrid, label: t('Overview', 'होम') },
         { to: '/tutor', icon: Sparkles, label: t('AI Tutor', 'AI ट्यूटर') },
+        {
+          to: '/learning-dna',
+          icon: BrainCircuit,
+          label: t('Learning DNA', 'लर्निंग DNA'),
+        },
         {
           to: '/teacher/analytics',
           icon: Activity,

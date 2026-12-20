@@ -30,6 +30,9 @@ const TeacherOverview = lazy(
 const StudentOverview = lazy(() => import('../features/tutor/StudentOverview'))
 const Tutor = lazy(() => import('../features/tutor/Tutor'))
 const HistoryPage = lazy(() => import('../features/tutor/History'))
+const LearningDNAPage = lazy(
+  () => import('../features/learning_dna/LearningDNAPage'),
+)
 const client = new QueryClient({
   defaultOptions: {
     queries: { refetchOnWindowFocus: false, staleTime: 30000, retry: false },
@@ -234,6 +237,7 @@ function WorkspaceShell() {
         '/student',
         '/practice',
         '/tutor',
+        '/learning-dna',
         '/classes',
         '/history',
         '/profile',
@@ -242,6 +246,7 @@ function WorkspaceShell() {
     : [
         '/teacher',
         '/tutor',
+        '/learning-dna',
         '/teacher/analytics',
         '/classes',
         '/assignments',
@@ -270,6 +275,7 @@ function WorkspaceShell() {
       ? t('Tutor workspace', 'अभ्यास कार्यक्षेत्र')
       : t('Personal AI Tutor', 'निजी AI ट्यूटर'),
     '/teacher/analytics': t('Personal analytics', 'मेरा अभ्यास विश्लेषण'),
+    '/learning-dna': t('Learning DNA', 'लर्निंग DNA'),
     '/classes': t('Classes', 'कक्षाएँ'),
     '/history': t('History', 'इतिहास'),
     '/assignments': t('Assignments', 'असाइनमेंट'),
@@ -305,6 +311,8 @@ function WorkspaceShell() {
         />
       ) : path === '/teacher/analytics' ? (
         <PersonalAnalyticsPage account={user} />
+      ) : path === '/learning-dna' ? (
+        <LearningDNAPage account={user} />
       ) : path === '/student' ? (
         <StudentOverview account={user} />
       ) : path === '/teacher' ? (

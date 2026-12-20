@@ -32,6 +32,12 @@ const chatTurnSchema = z.object({
   answerLocked: z.boolean(),
   reply: z.string(),
   topic: z.string().nullable().optional(),
+  teachingMode: z.string().optional().default('socratic'),
+  provenance: z.string().optional().default('gemini_explanation'),
+  stepVerdicts: z
+    .array(z.record(z.string(), z.unknown()))
+    .optional()
+    .default([]),
   verification: z.record(z.string(), z.unknown()).nullable().optional(),
   conversation: conversationSummarySchema,
   messages: z.array(chatMessageSchema),
@@ -91,6 +97,14 @@ export const chatApi = {
     answerLocked?: boolean
     language: Language
     mode?: 'private' | 'assignment'
+    teachingMode?:
+      | 'beginner'
+      | 'socratic'
+      | 'exam_prep'
+      | 'revision'
+      | 'deep_learning'
+      | 'challenge'
+      | 'teacher'
   }): Promise<ChatTurnResponse> {
     if (fixtureMode) {
       const now = new Date().toISOString()
@@ -108,6 +122,12 @@ export const chatApi = {
         answerLocked: payload.answerLocked ?? true,
         reply,
         topic: isNatural ? 'natural_numbers' : 'general_math',
+        teachingMode: payload.teachingMode ?? 'socratic',
+        provenance:
+          payload.answerLocked && lower.includes('answer')
+            ? 'answer_locked'
+            : 'gemini_explanation',
+        stepVerdicts: [],
         verification: null,
         conversation: {
           id: convId,

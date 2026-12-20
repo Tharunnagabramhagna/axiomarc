@@ -10,10 +10,12 @@ import {
   CheckCheck,
   CornerDownLeft,
   Info,
+  LineChart,
   LoaderCircle,
   LockKeyhole,
   MessageSquare,
   PenLine,
+  PlayCircle,
   Plus,
   Save,
   Send,
@@ -33,6 +35,14 @@ import {
   type Feedback,
 } from '../../services/api/study'
 import { chatApi, type ChatMessage } from '../../services/api/chat'
+import {
+  learningDnaApi,
+  type TeachingMode,
+} from '../../services/api/learningDna'
+import { VerificationBadge } from '../../components/shared/VerificationBadge'
+import { GraphStudio } from '../learning_dna/GraphStudio'
+import { MathMotion } from '../learning_dna/MathMotion'
+import '../learning_dna/learning_dna.css'
 import { Photo } from './Photo'
 import { Lines } from './Lines'
 import './tutor.css'
@@ -133,6 +143,18 @@ function Editor({
   const [chatError, setChatError] = useState<unknown>()
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
+  const [teachingModeOverride, setTeachingModeOverride] =
+    useState<TeachingMode | null>(null)
+  const [graphOpen, setGraphOpen] = useState(false)
+  const [motionOpen, setMotionOpen] = useState(false)
+
+  const dnaPrefs = useQuery({
+    queryKey: ['learning-dna', lang],
+    queryFn: ({ signal }) => learningDnaApi.getDashboard(lang, signal),
+    staleTime: 60000,
+  })
+  const teachingMode: TeachingMode =
+    teachingModeOverride ?? dnaPrefs.data?.teachingMode ?? 'socratic'
 
   const recentPrivate = useQuery({
     queryKey: ['history', false],
@@ -300,6 +322,7 @@ function Editor({
         answerLocked: feedback ? feedback.answerLocked : true,
         language: lang,
         mode: work.task ? 'assignment' : 'private',
+        teachingMode,
       })
       setConversationId(turn.conversationId)
       setChatMessages(turn.messages)
@@ -935,6 +958,14 @@ function Editor({
                 const struct = (msg.structured ?? {}) as {
                   usedSympy?: boolean
                   reasoningSource?: string
+                  provenance?: string
+                  stepVerdicts?: {
+                    lineNumber: number
+                    text: string
+                    status: string
+                    label: string
+                    reason?: string | null
+                  }[]
                 }
                 return (
                   <article
@@ -967,11 +998,36 @@ function Editor({
                           {msg.intent.replaceAll('_', ' ')}
                         </span>
                       )}
-                      {!isUser && struct.usedSympy === true && (
-                        <span className="status-pill saved">SymPy</span>
+                      {!isUser && (
+                        <VerificationBadge
+                          provenance={
+                            struct.provenance ??
+                            (struct.usedSympy
+                              ? 'sympy_verified'
+                              : 'gemini_explanation')
+                          }
+                          compact
+                        />
                       )}
                     </div>
                     <p style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</p>
+                    {!isUser &&
+                      struct.stepVerdicts &&
+                      struct.stepVerdicts.length > 0 && (
+                        <ul className="step-verdicts-list">
+                          {struct.stepVerdicts.map((sv) => (
+                            <li
+                              key={sv.lineNumber}
+                              className="step-verdict-row"
+                            >
+                              <span className="math">
+                                {sv.lineNumber}. {sv.text}
+                              </span>
+                              <span className="status-pill">{sv.label}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                   </article>
                 )
               })}
@@ -1006,7 +1062,7 @@ function Editor({
             {symbolBar}
 
             <div className="composer-mode-bar">
-              <div className="row" style={{ gap: '6px' }}>
+              <div className="row wrap-actions" style={{ gap: '6px' }}>
                 <button
                   type="button"
                   className={
@@ -1031,15 +1087,72 @@ function Editor({
                   <MessageSquare />
                   {t('Ask AI Tutor', 'AI ट्यूटर से पूछें')}
                 </button>
+                <button
+                  type="button"
+                  className="btn ghost composer-mini-btn"
+                  onClick={() => setGraphOpen(true)}
+                >
+                  <LineChart />
+                  {t('Graph', 'ग्राफ़')}
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost composer-mini-btn"
+                  onClick={() => setMotionOpen(true)}
+                >
+                  <PlayCircle />
+                  {t('Motion', 'मोशन')}
+                </button>
               </div>
-              {accountRole === 'teacher' && (
-                <span className="text-sm muted">
-                  {t(
-                    'Teacher private practice · Isolated from classroom insights',
-                    'शिक्षक निजी अभ्यास · कक्षा विश्लेषण से अलग',
-                  )}
-                </span>
-              )}
+              <div className="row wrap-actions" style={{ gap: '8px' }}>
+                <select
+                  className="teaching-mode-select"
+                  aria-label={t('Teaching mode', 'शिक्षण मोड')}
+                  value={teachingMode}
+                  onChange={(e) => {
+                    const next = e.target.value as TeachingMode
+                    setTeachingModeOverride(next)
+                    void learningDnaApi
+                      .updatePreferences({ teachingMode: next }, lang)
+                      .then((updated) =>
+                        cache.setQueryData(['learning-dna', lang], updated),
+                      )
+                      .catch(() => {
+                        /* preserve local mode selection */
+                      })
+                  }}
+                >
+                  {(
+                    dnaPrefs.data?.teachingModes ?? [
+                      { id: 'beginner', label: t('Beginner', 'प्रारंभिक') },
+                      { id: 'socratic', label: t('Socratic', 'सुकराती') },
+                      {
+                        id: 'exam_prep',
+                        label: t('Exam Prep', 'परीक्षा तैयारी'),
+                      },
+                      { id: 'revision', label: t('Revision', 'दोहराव') },
+                      {
+                        id: 'deep_learning',
+                        label: t('Deep Learning', 'गहन अध्ययन'),
+                      },
+                      { id: 'challenge', label: t('Challenge', 'चुनौती') },
+                      { id: 'teacher', label: t('Teacher', 'शिक्षक शैली') },
+                    ]
+                  ).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+                {accountRole === 'teacher' && (
+                  <span className="text-sm muted">
+                    {t(
+                      'Teacher private practice · Isolated from classroom insights',
+                      'शिक्षक निजी अभ्यास · कक्षा विश्लेषण से अलग',
+                    )}
+                  </span>
+                )}
+              </div>
             </div>
 
             {chatMode ? (
@@ -1339,6 +1452,33 @@ function Editor({
             </div>
           </div>
         </div>
+      )}
+
+      {graphOpen && (
+        <Dialog
+          title={t('Graph Studio', 'ग्राफ़ स्टूडियो')}
+          className="photo-review-dialog"
+          close={() => setGraphOpen(false)}
+        >
+          <GraphStudio
+            attemptId={saved ? id : null}
+            activeProblem={work.problem.trim() || null}
+          />
+        </Dialog>
+      )}
+
+      {motionOpen && (
+        <Dialog
+          title={t('Math Motion', 'मैथ मोशन')}
+          className="photo-review-dialog"
+          close={() => setMotionOpen(false)}
+        >
+          <MathMotion
+            problemText={work.problem.trim() || '3x + 2 = 14'}
+            steps={work.lines.map((l) => l.trim()).filter(Boolean)}
+            attemptId={saved ? id : null}
+          />
+        </Dialog>
       )}
 
       {confirm && (
