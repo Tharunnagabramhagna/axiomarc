@@ -265,6 +265,22 @@ def publish_and_allocate_adaptive_assignment(
         return _serialize_adaptive(db, refreshed, cls.public_id)
 
     db.refresh(aa)
+    # Batch idempotent in-app notifications for enrolled students (never N+1!)
+    if student_ids:
+        try:
+            from backend.services.notification_service import create_batch_notifications_for_users
+
+            create_batch_notifications_for_users(
+                db,
+                event_prefix=f"adaptive-pub:{aa.public_id}",
+                user_ids=student_ids,
+                category="assignments",
+                title=f"New adaptive assignment: {aa.title}",
+                body="A personalized assignment variant is ready in your Education hub.",
+                link_path="/education",
+            )
+        except Exception:
+            pass
     return _serialize_adaptive(db, aa, cls.public_id)
 
 

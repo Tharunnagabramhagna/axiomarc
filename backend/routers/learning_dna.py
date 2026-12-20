@@ -80,12 +80,12 @@ def _resolve_active_locked_problems(
                 if pt:
                     locked_problems.append(pt)
 
+    # Query ALL active locked attempts for this owner so creating newer attempts can NEVER evict older locked problems.
     recent_locked = list(
         db.scalars(
             select(Attempt)
             .where(Attempt.student_id == owner_id, Attempt.answer_locked.is_(True))
             .order_by(Attempt.updated_at.desc(), Attempt.id.desc())
-            .limit(50)
         ).all()
     )
     for att in recent_locked:

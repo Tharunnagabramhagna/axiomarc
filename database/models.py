@@ -479,6 +479,18 @@ class Conversation(Base):
     language: Mapped[str] = mapped_column(
         String(10), nullable=False, default="en", server_default="en"
     )
+    folder: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=""
+    )
+    is_pinned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    is_archived: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now
     )
@@ -1171,3 +1183,144 @@ class AdaptiveVariantAllocation(Base):
             name="ck_adaptive_alloc_tier",
         ),
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 — Flagship Premium Product Experience Models
+# ---------------------------------------------------------------------------
+
+
+class NotebookEntry(Base):
+    """ArcNotes private notebook entry owned strictly by one user."""
+
+    __tablename__ = "notebook_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    notebook_name: Mapped[str] = mapped_column(String(80), nullable=False, default="General", server_default="General")
+    topic_id: Mapped[str] = mapped_column(String(64), nullable=False, default="general", server_default="general", index=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    content_text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    formula_text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False, default="user_note", server_default="user_note")
+    source_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    provenance: Mapped[str] = mapped_column(String(32), nullable=False, default="user_authored", server_default="user_authored")
+    is_bookmarked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    __table_args__ = (
+        Index("ix_notebook_entries_user_archived", "user_id", "is_archived"),
+    )
+
+
+class FormulaFavorite(Base):
+    """Per-user bookmarked formula from the curated AI Formula Vault."""
+
+    __tablename__ = "formula_favorites"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    formula_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "formula_id", name="uq_formula_fav_user_formula"),
+    )
+
+
+class FocusSession(Base):
+    """Focus Studio timestamp-based study timer — strictly separate from authoritative ExamSession timers."""
+
+    __tablename__ = "focus_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    label: Mapped[str] = mapped_column(String(160), nullable=False, default="Focused Study", server_default="Focused Study")
+    duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=25, server_default="25")
+    break_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="running", server_default="running")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'paused', 'completed', 'stopped')",
+            name="ck_focus_sessions_status",
+        ),
+    )
+
+
+class NotificationItem(Base):
+    """ArcConnect idempotent in-app notifications scoped strictly to authorized recipient."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    event_key: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, default="general", server_default="general")
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    link_path: Mapped[str] = mapped_column(String(180), nullable=False, default="/", server_default="/")
+    is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    __table_args__ = (
+        Index("ix_notifications_user_read_created", "user_id", "is_read", "created_at"),
+    )
+
+
+class NotificationPreference(Base):
+    """Per-user ArcConnect notification preferences."""
+
+    __tablename__ = "notification_preferences"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
+    assignments_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    exams_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    study_reminders_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    milestones_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    security_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class UserAchievement(Base):
+    """ArcAchievements idempotent evidence-backed milestone awards."""
+
+    __tablename__ = "user_achievements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    achievement_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    awarded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "achievement_id", name="uq_user_achievement_pair"),
+    )
+
+
+class SharedExport(Base):
+    """ArcShare explicit, revocable, expiring share record for permitted non-locked content."""
+
+    __tablename__ = "shared_exports"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    token: Mapped[str] = mapped_column(String(96), unique=True, index=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    export_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    content_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    provenance: Mapped[str] = mapped_column(String(32), nullable=False, default="user_authored", server_default="user_authored")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

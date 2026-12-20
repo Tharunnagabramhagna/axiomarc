@@ -294,14 +294,21 @@ def compute_mastery_state(
     )
     score = round(max(0.0, min(1.0, raw)), 3)
 
+    # Cap score & label when fewer than 3 distinct problems exist so 2 quick solves never look like broad mastery.
+    if distinct_problems < 3:
+        score = min(score, 0.78)
+        if score < 0.45:
+            return "learning", score
+        return "developing", score
+
     if score < 0.45:
         return "learning", score
     if score < 0.70:
         return "developing", score
     if (
         score >= 0.88
-        and distinct_problems >= 3
-        and evidence_count >= 4
+        and distinct_problems >= 4
+        and evidence_count >= 5
         and (hint_assisted_count / evidence_count) <= 0.4
         and recurring_mistakes == 0
     ):

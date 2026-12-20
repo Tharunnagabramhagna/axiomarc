@@ -19,7 +19,7 @@ from backend.core.config import Settings, get_settings
 from backend.core.errors import register_exception_handlers
 from backend.core.logging import configure_logging, request_id_ctx
 from backend.dependencies import get_session_factory
-from backend.routers import attempts, auth, chat, classes, education, health, history, insights, learning_dna, tutor
+from backend.routers import attempts, auth, chat, classes, education, health, history, insights, learning_dna, premium, tutor
 
 _MAX_EXTRACT_CONTENT_LENGTH = 11 * 1024 * 1024  # 10 MB image + multipart overhead
 _UNSAFE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -310,6 +310,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(chat.router, prefix="/api")
     application.include_router(learning_dna.router, prefix="/api")
     application.include_router(education.router, prefix="/api")
+    application.include_router(premium.router, prefix="/api")
     application.include_router(attempts.router, prefix="/api")
     application.include_router(history.router, prefix="/api")
     application.include_router(insights.router, prefix="/api")
@@ -334,6 +335,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 StaticFiles(directory=str(icons_dir)),
                 name="frontend-icons",
             )
+
+        manifest_file = dist_dir / "manifest.webmanifest"
+        if manifest_file.is_file():
+
+            @application.get("/manifest.webmanifest", include_in_schema=False)
+            def serve_manifest() -> FileResponse:
+                return FileResponse(manifest_file, media_type="application/manifest+json")
+
+        sw_file = dist_dir / "sw.js"
+        if sw_file.is_file():
+
+            @application.get("/sw.js", include_in_schema=False)
+            def serve_service_worker() -> FileResponse:
+                return FileResponse(
+                    sw_file,
+                    media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache"},
+                )
 
         @application.middleware("http")
         async def spa_fallback(request: Request, call_next):

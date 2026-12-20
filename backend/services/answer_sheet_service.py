@@ -27,9 +27,82 @@ from backend.services.smart_marking_service import evaluate_response_with_rubric
 from database.models import AnswerSheetPage, AnswerSheetSubmission
 
 _MAX_PAGES = 10
-_MAX_PAGE_BYTES = 5 * 1024 * 1024  # 5 MB per page
+_MAX_PAGE_BYTES = 5 * 1024 * 1024  # 5 MB per page image
+_MAX_PDF_BYTES = 15 * 1024 * 1024  # 15 MB per PDF answer sheet
 _MAX_PIXELS = 24_000_000  # Decompression-bomb guard
 _ALLOWED_MIMES = {"image/png", "image/jpeg", "image/webp"}
+
+
+def _rasterize_pdf_to_png_pages(raw_bytes: bytes) -> list[tuple[bytes, str]]:
+    """Safely rasterize a validated PDF into bounded PNG page images using pypdfium2 (NO OCR engine)."""
+    if len(raw_bytes) > _MAX_PDF_BYTES:
+        raise AppError(
+            code="ANSWER_SHEET_PDF_TOO_LARGE",
+            message="PDF answer sheet exceeds the 15 MB limit.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        import pypdfium2 as pdfium
+    except ImportError as exc:
+        raise AppError(
+            code="PDF_REQUIRES_RENDERER",
+            message="PDF rasterizer dependency is unavailable in this environment.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        ) from exc
+
+    doc = None
+    pages_out: list[tuple[bytes, str]] = []
+    try:
+        doc = pdfium.PdfDocument(raw_bytes)
+        n_pages = len(doc)
+        if n_pages <= 0:
+            raise AppError(
+                code="ANSWER_SHEET_CORRUPT_PDF",
+                message="Uploaded PDF contains no readable pages.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        if n_pages > _MAX_PAGES:
+            raise AppError(
+                code="ANSWER_SHEET_TOO_MANY_PAGES",
+                message=f"PDF answer sheets support up to {_MAX_PAGES} pages.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        for idx in range(n_pages):
+            page = doc[idx]
+            try:
+                w_pt, h_pt = page.get_size()
+                scale = 1.5
+                if w_pt * h_pt * scale * scale > _MAX_PIXELS:
+                    scale = max(0.5, (_MAX_PIXELS / max(w_pt * h_pt, 1.0)) ** 0.5)
+                bitmap = page.render(scale=scale)
+                pil_img = bitmap.to_pil()
+                buf = BytesIO()
+                pil_img.save(buf, format="PNG")
+                pages_out.append((buf.getvalue(), "image/png"))
+            finally:
+                page.close()
+        return pages_out
+    except AppError:
+        raise
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "password" in msg or "encrypt" in msg:
+            raise AppError(
+                code="ANSWER_SHEET_ENCRYPTED_PDF",
+                message="Encrypted or password-protected PDFs cannot be processed.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            ) from exc
+        raise AppError(
+            code="ANSWER_SHEET_CORRUPT_PDF",
+            message="Uploaded PDF appears corrupt or unreadable.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        ) from exc
+    finally:
+        if doc is not None:
+            try:
+                doc.close()
+            except Exception:
+                pass
 _INJECTION_PATTERNS = re.compile(
     r"(ignore\s+(all\s+)?previous\s+instructions|system\s*:|assistant\s*:|give\s+me\s+full\s+marks|override\s+rubric)",
     re.IGNORECASE,
@@ -140,7 +213,16 @@ def create_answer_sheet_submission(
             message="Upload at least one answer-sheet page image.",
             status_code=status.HTTP_400_BAD_REQUEST,
         )
-    if len(files_data) > _MAX_PAGES:
+    expanded_files: list[tuple[bytes, str]] = []
+    used_pdf_raster = False
+    for raw, mime in files_data:
+        if raw.startswith(b"%PDF"):
+            used_pdf_raster = True
+            expanded_files.extend(_rasterize_pdf_to_png_pages(raw))
+        else:
+            expanded_files.append((raw, mime))
+
+    if len(expanded_files) > _MAX_PAGES:
         raise AppError(
             code="ANSWER_SHEET_TOO_MANY_PAGES",
             message=f"Upload up to {_MAX_PAGES} pages per submission.",
@@ -149,6 +231,8 @@ def create_answer_sheet_submission(
 
     now = _utcnow()
     global_flags: list[str] = []
+    if used_pdf_raster:
+        global_flags.append("pdf_rasterized_temporary_only")
     seen_hashes: set[str] = set()
     extraction_source = "gemini_multimodal" if gemini_configured else "deterministic_fallback"
     if not gemini_configured:
@@ -170,7 +254,7 @@ def create_answer_sheet_submission(
     db.flush()
 
     page_objs: list[AnswerSheetPage] = []
-    for idx, (raw, mime) in enumerate(files_data, start=1):
+    for idx, (raw, mime) in enumerate(expanded_files, start=1):
         actual_mime, w, h, content_hash = _validate_and_inspect_image(raw, mime)
         p_flags: list[str] = []
         if content_hash in seen_hashes:
