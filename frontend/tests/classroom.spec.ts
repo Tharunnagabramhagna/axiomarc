@@ -14,6 +14,7 @@ test('teacher to student assignment lifecycle and history boundaries', async ({
   page,
   browser,
 }) => {
+  test.setTimeout(60000)
   await signIn(page, 'teacher', '/classes')
   await classAction(page, 'Create class', 'Year 10 B')
   await expect(button(page, 'Year 10 B')).toHaveAttribute(

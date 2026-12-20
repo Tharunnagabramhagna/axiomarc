@@ -122,6 +122,11 @@ export function Shell({
           icon: BrainCircuit,
           label: t('Learning DNA', 'लर्निंग DNA'),
         },
+        {
+          to: '/education',
+          icon: GraduationCap,
+          label: t('Education', 'शिक्षा'),
+        },
         { to: '/classes', icon: Users, label: t('Classes', 'कक्षाएँ') },
         { to: '/history', icon: History, label: t('History', 'इतिहास') },
         { to: '/profile', icon: Settings, label: t('Settings', 'सेटिंग्स') },
@@ -133,6 +138,11 @@ export function Shell({
           to: '/learning-dna',
           icon: BrainCircuit,
           label: t('Learning DNA', 'लर्निंग DNA'),
+        },
+        {
+          to: '/education',
+          icon: GraduationCap,
+          label: t('Education', 'शिक्षा'),
         },
         {
           to: '/teacher/analytics',
