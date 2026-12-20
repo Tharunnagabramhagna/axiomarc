@@ -15,11 +15,13 @@ from backend.core.security import hash_session_token
 from backend.services.attempt_repository import AttemptRepository, InsightsRepository
 from backend.services.attempt_service import AttemptService
 from backend.services.database_repository import DatabaseAttemptRepository
+from backend.services.email_service import EmailService
 from backend.services.in_memory_repository import InMemoryAttemptRepository
 from backend.services.insights_service import InsightsService
+from backend.services.oauth_service import OAuthProviderService
 from backend.services.tutor_service import TutorService
 from database.connection import DATABASE_URL as DEFAULT_DATABASE_URL
-from database.models import Base
+from database.models import Base, Session as UserSession, User
 from database.queries import get_session_with_user
 
 
@@ -242,6 +244,66 @@ def get_attempt_service(
         insights_repository=insights_repository,
         tutor_service=tutor_service,
     )
+
+
+def get_email_service(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+) -> EmailService:
+    """Provide per-app EmailService configured from server-side settings."""
+    sig = (
+        settings.email_provider,
+        settings.app_env,
+        settings.email_from_address,
+        settings.smtp_host,
+        settings.smtp_port,
+        settings.smtp_username,
+        settings.resend_api_key.get_secret_value() if settings.resend_api_key else "",
+    )
+    cached_sig = getattr(request.app.state, "_email_service_sig", None)
+    cached_svc = getattr(request.app.state, "_email_service", None)
+    if cached_svc is not None and cached_sig == sig:
+        return cached_svc
+    service = EmailService(settings=settings)
+    request.app.state._email_service = service
+    request.app.state._email_service_sig = sig
+    return service
+
+
+def get_oauth_service(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+) -> OAuthProviderService:
+    """Provide per-app OAuthProviderService configured from server-side settings."""
+    cached = getattr(request.app.state, "_oauth_service", None)
+    if isinstance(cached, OAuthProviderService):
+        return cached
+    service = OAuthProviderService(settings=settings)
+    request.app.state._oauth_service = service
+    return service
+
+
+def get_authenticated_session(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+    db: Session = Depends(get_db_session),
+) -> tuple[UserSession, User]:
+    """Resolve active DB session row and User via HttpOnly session cookie."""
+    raw_token = request.cookies.get(settings.session_cookie_name)
+    if not raw_token:
+        raise AppError(
+            code="UNAUTHORIZED",
+            message="Authentication required.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+    resolved = get_session_with_user(db, hash_session_token(raw_token))
+    if resolved is None:
+        raise AppError(
+            code="SESSION_EXPIRED",
+            message="Session expired. Sign in again.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+    return resolved
 
 
 def get_insights_service(

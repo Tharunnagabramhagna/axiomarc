@@ -19,7 +19,7 @@ from backend.core.config import Settings, get_settings
 from backend.core.errors import register_exception_handlers
 from backend.core.logging import configure_logging, request_id_ctx
 from backend.dependencies import get_session_factory
-from backend.routers import attempts, auth, classes, health, history, insights, tutor
+from backend.routers import attempts, auth, chat, classes, health, history, insights, tutor
 
 _MAX_EXTRACT_CONTENT_LENGTH = 11 * 1024 * 1024  # 10 MB image + multipart overhead
 _UNSAFE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -181,18 +181,18 @@ class _CsrfOriginMiddleware:
 
 
 class _StreamingUploadLimitMiddleware:
-    """Enforce bounded request bytes on POST /api/tutor/extract before multipart spooling."""
+    """Enforce bounded request bytes on upload endpoints before multipart spooling."""
 
     def __init__(self, app: ASGIApp, *, max_bytes: int = _MAX_EXTRACT_CONTENT_LENGTH) -> None:
         self.app = app
         self.max_bytes = max_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if (
-            scope["type"] != "http"
-            or scope.get("method") != "POST"
-            or scope.get("path") != "/api/tutor/extract"
-        ):
+        path = scope.get("path")
+        method = scope.get("method")
+        is_extract = method == "POST" and path == "/api/tutor/extract"
+        is_avatar = method in ("POST", "PUT") and path == "/api/me/avatar"
+        if scope["type"] != "http" or not (is_extract or is_avatar):
             await self.app(scope, receive, send)
             return
 
@@ -305,6 +305,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth.router, prefix="/api")
     application.include_router(classes.router, prefix="/api")
     application.include_router(tutor.router, prefix="/api")
+    application.include_router(chat.router, prefix="/api")
     application.include_router(attempts.router, prefix="/api")
     application.include_router(history.router, prefix="/api")
     application.include_router(insights.router, prefix="/api")
