@@ -2,6 +2,17 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { signIn } from './helpers'
 
+async function waitForTheme(page: Page, theme: 'light' | 'dark') {
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+  await page.evaluate(async () => {
+    await Promise.all(
+      document
+        .getAnimations()
+        .map((anim) => anim.finished.catch(() => undefined)),
+    )
+  })
+}
+
 async function assertAccessible(page: Page, contextLabel: string) {
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
@@ -42,8 +53,10 @@ test('liquid glass responsive viewports and wcag aa accessibility across tutor a
 
   // Light and dark axe WCAG AA scan on /practice
   await page.setViewportSize({ width: 1280, height: 720 })
+  await waitForTheme(page, 'light')
   await assertAccessible(page, 'student-practice-light')
   await page.getByRole('button', { name: 'Dark theme' }).click()
+  await waitForTheme(page, 'dark')
   await assertAccessible(page, 'student-practice-dark')
 
   // Settings workspace renders cleanly and stays WCAG compliant
