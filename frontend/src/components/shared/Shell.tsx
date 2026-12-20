@@ -15,6 +15,7 @@ import {
   PanelLeftOpen,
   PenLine,
   Plus,
+  Search,
   Settings,
   Sparkles,
   UserRound,
@@ -25,6 +26,7 @@ import { useLocale } from '../../i18n/locale'
 import type { Account, Language } from '../../services/api/session'
 import { study } from '../../services/api/study'
 import { classroomApi } from '../../services/api/classroom'
+import { ArcCommand } from '../../features/premium/ArcCommand'
 import { BrandLogo } from './BrandLogo'
 import { Tools } from './Tools'
 import './shell.css'
@@ -61,6 +63,7 @@ export function Shell({
   const activeResume = new URLSearchParams(location.search).get('resume')
   const [collapsed, setCollapsed] = useState(readSidebarPref)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [cmdOpen, setCmdOpen] = useState(false)
   const drawerRef = useRef<HTMLElement>(null)
   const openerRef = useRef<HTMLButtonElement>(null)
   const student = account.role === 'student'
@@ -127,6 +130,11 @@ export function Shell({
           icon: GraduationCap,
           label: t('Education', 'शिक्षा'),
         },
+        {
+          to: '/premium',
+          icon: Sparkles,
+          label: t('Suite', 'सुइट'),
+        },
         { to: '/classes', icon: Users, label: t('Classes', 'कक्षाएँ') },
         { to: '/history', icon: History, label: t('History', 'इतिहास') },
         { to: '/profile', icon: Settings, label: t('Settings', 'सेटिंग्स') },
@@ -143,6 +151,11 @@ export function Shell({
           to: '/education',
           icon: GraduationCap,
           label: t('Education', 'शिक्षा'),
+        },
+        {
+          to: '/premium',
+          icon: Sparkles,
+          label: t('Suite', 'सुइट'),
         },
         {
           to: '/teacher/analytics',
@@ -422,6 +435,14 @@ export function Shell({
             </span>
           </div>
           <div className="topbar-right">
+            <button
+              type="button"
+              className="icon ghost"
+              aria-label={t('Open ArcCommand (Ctrl+K)', 'कमांड खोजें (Ctrl+K)')}
+              onClick={() => setCmdOpen(true)}
+            >
+              <Search />
+            </button>
             <Tools onLanguageChange={onLanguageChange} />
             <NavLink
               className="avatar"
@@ -490,6 +511,7 @@ export function Shell({
           </aside>
         </>
       )}
+      <ArcCommand role={account.role} open={cmdOpen} setOpen={setCmdOpen} />
     </div>
   )
 }
