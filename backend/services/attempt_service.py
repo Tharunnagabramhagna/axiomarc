@@ -33,6 +33,11 @@ from backend.services.hint_ladder import (
     get_progressive_hint,
     solve_confirmed_final_answer,
 )
+from backend.services.learning_dna_service import (
+    build_step_verdicts,
+    derive_provenance,
+    record_learning_event,
+)
 from backend.services.localization import (
     translate_category,
     translate_outcome,
@@ -89,10 +94,12 @@ class AttemptService:
         repository: AttemptRepository,
         insights_repository: InsightsRepository | None = None,
         tutor_service: TutorService | None = None,
+        session_factory: Any | None = None,
     ) -> None:
         self._repo = repository
         self._insights_repo = insights_repository
         self._tutor_service = tutor_service
+        self._session_factory = session_factory
 
     async def _get_owned_attempt(self, attempt_id: str, actor_id: str) -> AttemptRecord:
         record = await self._repo.get_attempt(attempt_id)
@@ -333,6 +340,21 @@ class AttemptService:
         else:
             hint, explanation = base_hint, base_explanation
 
+        provenance_state = derive_provenance(
+            status_val=result.status,
+            outcome=result.outcome,
+            verification=result.verification,
+            answer_locked=record.answer_locked,
+        )
+        step_verdicts = build_step_verdicts(
+            list(payload.lines),
+            status_val=result.status,
+            first_wrong_line=result.first_wrong_line,
+            outcome=result.outcome,
+            explanation=explanation,
+            language=payload.language,
+            include_text=False,
+        )
         response_obj = AttemptCheckResponse(
             status=result.status,
             outcome=result.outcome,
@@ -353,6 +375,8 @@ class AttemptService:
             hintProgress=record.hint_progress,
             hintLevel=hint_level,
             hintLadderCompleted=record.hint_progress >= HINT_LADDER_LENGTH,
+            provenance=provenance_state,
+            stepVerdicts=step_verdicts,
         )
 
         misconception_category: str | None = None
@@ -375,7 +399,36 @@ class AttemptService:
             is_final=payload.isFinal,
             hint_ladder_length=HINT_LADDER_LENGTH,
         )
-        _ = was_dup
+        if (
+            not was_dup
+            and not is_duplicate
+            and self._session_factory is not None
+            and actor_id.isdigit()
+        ):
+            try:
+                with self._session_factory() as dna_db:
+                    record_learning_event(
+                        dna_db,
+                        user_id=int(actor_id),
+                        attempt_public_id=record.id,
+                        request_id=payload.request_id,
+                        context_mode="assignment" if record.mode == "class" else "private",
+                        event_type="final_check" if payload.isFinal else "step_check",
+                        problem_text=record.confirmed_problem_text,
+                        lines=list(payload.lines),
+                        outcome=result.outcome,
+                        is_verified=(result.status != "unverified"),
+                        first_wrong_line=result.first_wrong_line,
+                        mistake_category=misconception_category,
+                        hint_used=bool(needs_hint and hint),
+                        hint_level=hint_level,
+                        is_completed=(result.outcome == "complete_and_correct"),
+                        provenance=provenance_state,
+                    )
+            except Exception:
+                # Never fail a valid mathematical check if derived analytics bookkeeping hits contention.
+                pass
+
         if committed_resp is not None:
             return AttemptCheckResponse.model_validate(committed_resp)
 

@@ -36,6 +36,15 @@ class ChatMessageCreateRequest(BaseModel):
     answerLocked: bool | None = None
     language: Language = "en"
     mode: Literal["private", "assignment"] = "private"
+    teachingMode: Literal[
+        "beginner",
+        "socratic",
+        "exam_prep",
+        "revision",
+        "deep_learning",
+        "challenge",
+        "teacher",
+    ] | None = None
 
     @field_validator("message")
     @classmethod
@@ -86,6 +95,9 @@ class ChatTurnResponse(BaseModel):
     answerLocked: bool
     reply: str
     topic: str | None = None
+    teachingMode: str = "socratic"
+    provenance: str = "gemini_explanation"
+    stepVerdicts: list[dict[str, Any]] = Field(default_factory=list)
     verification: dict[str, Any] | None = None
     conversation: ChatConversationSummary
     messages: list[ChatMessageItem] = Field(default_factory=list)

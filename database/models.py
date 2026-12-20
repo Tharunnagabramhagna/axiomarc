@@ -5,6 +5,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -52,6 +53,12 @@ class User(Base):
     avatar_updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, default=None
     )
+    teaching_mode: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="socratic", server_default="socratic"
+    )
+    personalization_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now
     )
@@ -79,6 +86,10 @@ class User(Base):
         CheckConstraint(
             "theme IN ('system', 'light', 'dark')",
             name="ck_users_theme",
+        ),
+        CheckConstraint(
+            "teaching_mode IN ('beginner', 'socratic', 'exam_prep', 'revision', 'deep_learning', 'challenge', 'teacher')",
+            name="ck_users_teaching_mode",
         ),
     )
 
@@ -515,5 +526,210 @@ class ConversationMessage(Base):
             "conversation_id",
             "created_at",
             "id",
+        ),
+    )
+
+
+class LearningEvent(Base):
+    """Immutable validated learning event driving Mistake DNA, Knowledge Atlas, and Adaptive Intelligence."""
+
+    __tablename__ = "learning_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_key: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    attempt_public_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, index=True
+    )
+    conversation_public_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True
+    )
+    context_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="private", server_default="private"
+    )
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    topic_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    concept_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    difficulty: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="standard", server_default="standard"
+    )
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    is_verified: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    first_wrong_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    mistake_category: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, index=True
+    )
+    hint_used: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    hint_level: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    is_completed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    provenance: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="verification_unavailable",
+        server_default="verification_unavailable",
+    )
+    problem_signature: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=""
+    )
+    metadata_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="{}", server_default="{}"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, index=True
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "context_mode IN ('private', 'assignment')",
+            name="ck_learning_events_context_mode",
+        ),
+        CheckConstraint(
+            "difficulty IN ('foundational', 'standard', 'challenge')",
+            name="ck_learning_events_difficulty",
+        ),
+        CheckConstraint(
+            "hint_level >= 0",
+            name="ck_learning_events_hint_level",
+        ),
+        Index("ix_learning_events_user_created", "user_id", "created_at"),
+        Index(
+            "ix_learning_events_user_concept",
+            "user_id",
+            "concept_id",
+            "created_at",
+        ),
+        Index(
+            "ix_learning_events_user_mistake",
+            "user_id",
+            "mistake_category",
+            "created_at",
+        ),
+    )
+
+
+class ConceptMastery(Base):
+    """Incremental concept mastery state derived solely from verified learning events."""
+
+    __tablename__ = "concept_mastery"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    concept_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    taxonomy_version: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="v1.0", server_default="v1.0"
+    )
+    state: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="not_assessed",
+        server_default="not_assessed",
+    )
+    mastery_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    evidence_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    distinct_problems: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    correct_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    incorrect_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    hint_assisted_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    recent_streak: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    recurring_mistakes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    last_difficulty: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="standard", server_default="standard"
+    )
+    last_event_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "concept_id",
+            name="uq_concept_mastery_user_concept",
+        ),
+        CheckConstraint(
+            "state IN ('not_assessed', 'learning', 'developing', 'proficient', 'strong_evidence')",
+            name="ck_concept_mastery_state",
+        ),
+        CheckConstraint(
+            "mastery_score IS NULL OR (mastery_score >= 0.0 AND mastery_score <= 1.0)",
+            name="ck_concept_mastery_score_bounds",
+        ),
+    )
+
+
+class MistakeDNARecord(Base):
+    """Incremental Mistake DNA summary per (user, mistake_category) with clean-streak tracking."""
+
+    __tablename__ = "mistake_dna_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    mistake_category: Mapped[str] = mapped_column(String(64), nullable=False)
+    occurrence_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    affected_problems: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    last_topic_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_concept_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    consecutive_clean_after: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default="observed_once",
+        server_default="observed_once",
+    )
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "mistake_category",
+            name="uq_mistake_dna_user_category",
+        ),
+        CheckConstraint(
+            "status IN ('observed_once', 'recurring', 'improving', 'resolved')",
+            name="ck_mistake_dna_status",
         ),
     )

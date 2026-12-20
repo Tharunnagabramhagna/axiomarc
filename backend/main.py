@@ -19,7 +19,7 @@ from backend.core.config import Settings, get_settings
 from backend.core.errors import register_exception_handlers
 from backend.core.logging import configure_logging, request_id_ctx
 from backend.dependencies import get_session_factory
-from backend.routers import attempts, auth, chat, classes, health, history, insights, tutor
+from backend.routers import attempts, auth, chat, classes, health, history, insights, learning_dna, tutor
 
 _MAX_EXTRACT_CONTENT_LENGTH = 11 * 1024 * 1024  # 10 MB image + multipart overhead
 _UNSAFE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -306,6 +306,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(classes.router, prefix="/api")
     application.include_router(tutor.router, prefix="/api")
     application.include_router(chat.router, prefix="/api")
+    application.include_router(learning_dna.router, prefix="/api")
     application.include_router(attempts.router, prefix="/api")
     application.include_router(history.router, prefix="/api")
     application.include_router(insights.router, prefix="/api")

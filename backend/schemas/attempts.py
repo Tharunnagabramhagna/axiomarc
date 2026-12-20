@@ -152,6 +152,8 @@ class AttemptCheckResponse(BaseModel):
     hintProgress: int = Field(default=1, ge=0)
     hintLevel: int = Field(default=0, ge=0)
     hintLadderCompleted: bool = False
+    provenance: str | None = None
+    stepVerdicts: list[dict[str, object]] = Field(default_factory=list)
 
 
 class AttemptRevealResponse(BaseModel):

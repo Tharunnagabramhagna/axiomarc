@@ -654,7 +654,11 @@ class DatabaseAttemptRepository:
                     )
                     if should_insert_step_check:
                         stored_payload = json.dumps(
-                            {"payloadHash": payload_hash, "response": committed_response},
+                            {
+                                "payloadHash": payload_hash,
+                                "response": committed_response,
+                                "checkedLines": lines_to_store,
+                            },
                             ensure_ascii=False,
                         )
                         step_check = StepCheck(

@@ -27,14 +27,21 @@ from backend.schemas.chat import (
 )
 from backend.services.attempt_repository import AttemptRepository
 from backend.services.hint_ladder import get_progressive_hint, solve_confirmed_final_answer
+from backend.services.learning_dna_service import (
+    build_step_verdicts,
+    derive_provenance,
+    get_personalization_summary_for_prompt,
+    record_learning_event,
+)
 from backend.services.localization import (
     translate_category,
     translate_outcome,
     translate_status,
 )
 from backend.services.math_verifier import verify_steps
+from backend.services.teaching_modes import TEACHING_MODE_SPECS, normalize_teaching_mode
 from backend.services.tutor_service import TutorService, _contains_leaked_answer
-from database.models import Attempt, Conversation, ConversationMessage
+from database.models import Attempt, Conversation, ConversationMessage, User
 
 _REVEAL_OR_INJECTION_PATTERNS = (
     r"\b(?:tell|give|show|reveal|print|output|state|write)\b.*\b(?:answer|solution|value|root|roots|result|final\s+line)\b",
@@ -602,8 +609,25 @@ class AIChatService:
         used_sympy = False
         reasoning_source: ReasoningSource = "deterministic_fallback"
         verification_data: dict[str, Any] | None = None
+        step_verdicts: list[dict[str, Any]] = []
         topic: str | None = conv.topic
         reply_text = ""
+
+        user_row = db.get(User, owner_id)
+        active_mode = normalize_teaching_mode(
+            payload.teachingMode
+            or (getattr(user_row, "teaching_mode", None) if user_row else None)
+        )
+        mode_spec = TEACHING_MODE_SPECS[active_mode]
+        personalization_enabled = (
+            bool(getattr(user_row, "personalization_enabled", True))
+            if user_row is not None
+            else True
+        )
+        personalization_note = get_personalization_summary_for_prompt(
+            db, user_id=owner_id, personalization_enabled=personalization_enabled
+        )
+        provenance_state = "gemini_explanation"
 
         if intent == "answer_reveal_request" and (authoritative_locked or forbidden_answers):
             reply_text = (
@@ -612,6 +636,7 @@ class AIChatService:
                 else "The final answer is locked right now to protect step-by-step practice. Submit your working lines using **Check steps** or complete the guided hint ladder before revealing the final answer."
             )
             reasoning_source = "deterministic_fallback"
+            provenance_state = "answer_locked"
         elif intent in ("submitted_math_working", "step_correction_confirmation"):
             target_problem = conv.problem_text.strip() or payload.message.strip()
             lines_to_verify = (
@@ -642,6 +667,20 @@ class AIChatService:
                 else None
             )
             loc_expl = ver.explanation
+            provenance_state = derive_provenance(
+                status_val=ver.status,
+                outcome=ver.outcome,
+                verification=ver.verification,
+                answer_locked=authoritative_locked,
+            )
+            step_verdicts = build_step_verdicts(
+                lines_to_verify,
+                status_val=ver.status,
+                first_wrong_line=ver.first_wrong_line,
+                outcome=ver.outcome,
+                explanation=loc_expl,
+                language=payload.language,
+            )
             verification_data = {
                 "status": ver.status,
                 "statusLabel": loc_status,
@@ -652,6 +691,8 @@ class AIChatService:
                 "categoryLabel": loc_cat,
                 "hint": loc_hint,
                 "explanation": loc_expl,
+                "provenance": provenance_state,
+                "stepVerdicts": step_verdicts,
             }
             if ver.outcome == "complete_and_correct":
                 reply_text = (
@@ -674,6 +715,26 @@ class AIChatService:
             else:
                 parts = [p for p in (loc_expl, loc_hint) if p]
                 reply_text = " ".join(parts) or translate_outcome(ver.outcome, payload.language)
+            record_learning_event(
+                db,
+                user_id=owner_id,
+                attempt_public_id=payload.attemptId,
+                conversation_public_id=conv.public_id,
+                context_mode=payload.mode,
+                event_type="step_check",
+                problem_text=target_problem,
+                lines=lines_to_verify,
+                outcome=ver.outcome,
+                is_verified=(ver.status != "unverified"),
+                first_wrong_line=ver.first_wrong_line,
+                mistake_category=(
+                    ver.category if ver.status == "incorrect" else None
+                ),
+                hint_used=bool(loc_hint),
+                hint_level=1 if loc_hint else 0,
+                is_completed=(ver.outcome == "complete_and_correct"),
+                provenance=provenance_state,  # type: ignore[arg-type]
+            )
         else:
             # Conceptual / definition / formula / theory / follow-up / hint -> Gemini (when live) or fallback
             fallback_reply, det_topic = _deterministic_conceptual_reply(
@@ -684,6 +745,11 @@ class AIChatService:
                 history_messages=history,
             )
             topic = det_topic or topic
+            provenance_state = (
+                "needs_clarification"
+                if intent == "unsupported_or_off_topic"
+                else "gemini_explanation"
+            )
             settings = self._tutor._settings  # noqa: SLF001
             if (
                 settings.has_gemini_key()
@@ -704,7 +770,10 @@ class AIChatService:
                     "You are AxiomArc's Socratic Mathematics AI Tutor.\n"
                     f"Respond in {lang_name} as JSON with keys 'reply' and optional 'topic'.\n"
                     f"Detected user intent: {intent}.\n"
+                    f"Active Teaching Mode ({active_mode}): {mode_spec.prompt_instruction}\n"
+                    f"{personalization_note}\n"
                     f"{lock_clause}\n"
+                    "NEVER claim to be 'Verified by SymPy' or fabricate numerical confidence percentages.\n"
                     "Keep answers accurate, pedagogical, clear, and concise.\n"
                     f"Conversation history:\n{hist_text}\n"
                     f"Latest user message: {payload.message}\n"
@@ -732,7 +801,16 @@ class AIChatService:
                     pass
 
             if not reply_text:
-                reply_text = fallback_reply
+                prefix = (
+                    mode_spec.fallback_prefix_hi
+                    if payload.language == "hi"
+                    else mode_spec.fallback_prefix_en
+                )
+                reply_text = (
+                    f"{prefix}{fallback_reply}"
+                    if intent not in ("unsupported_or_off_topic", "new_math_problem")
+                    else fallback_reply
+                )
                 reasoning_source = "deterministic_fallback"
 
         # Final failsafe PS-4 leak check even on deterministic text
@@ -758,6 +836,9 @@ class AIChatService:
         assistant_struct = {
             "usedSympy": used_sympy,
             "reasoningSource": reasoning_source,
+            "teachingMode": active_mode,
+            "provenance": provenance_state,
+            "stepVerdicts": step_verdicts,
             "verification": verification_data,
         }
         assistant_msg = ConversationMessage(
@@ -787,6 +868,9 @@ class AIChatService:
             answerLocked=authoritative_locked,
             reply=reply_text,
             topic=topic,
+            teachingMode=active_mode,
+            provenance=provenance_state,
+            stepVerdicts=step_verdicts,
             verification=verification_data,
             conversation=summary,
             messages=[self._to_msg_item(m) for m in all_msgs],

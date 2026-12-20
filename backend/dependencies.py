@@ -237,12 +237,14 @@ def get_attempt_service(
     repository: AttemptRepository = Depends(get_attempt_repository),
     insights_repository: InsightsRepository = Depends(get_insights_repository),
     tutor_service: TutorService = Depends(get_tutor_service),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
 ) -> AttemptService:
     """Provide AttemptService wired to the active AttemptRepository, InsightsRepository, and TutorService."""
     return AttemptService(
         repository=repository,
         insights_repository=insights_repository,
         tutor_service=tutor_service,
+        session_factory=None if isinstance(repository, InMemoryAttemptRepository) else session_factory,
     )
 
 
