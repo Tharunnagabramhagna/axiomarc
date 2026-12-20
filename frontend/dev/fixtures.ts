@@ -17,8 +17,34 @@ export function fixtures(): Plugin {
   const study = createStudy(school.question)
   const sessions = new Map<string, { role: Role; expires: number }>()
   const accounts: Record<Role, Account> = {
-    student: { name: 'Aarav Shah', role: 'student', language: null },
-    teacher: { name: 'Meera Rao', role: 'teacher', language: null },
+    student: {
+      id: 'fixture-student',
+      name: 'Aarav Shah',
+      role: 'student',
+      language: null,
+      email: 'student@example.test',
+      emailVerified: true,
+      twoStepEnabled: false,
+      hasPassword: true,
+      theme: 'system',
+      reducedMotion: false,
+      avatarUrl: null,
+      linkedProviders: [],
+    },
+    teacher: {
+      id: 'fixture-teacher',
+      name: 'Meera Rao',
+      role: 'teacher',
+      language: null,
+      email: 'teacher@example.test',
+      emailVerified: true,
+      twoStepEnabled: false,
+      hasPassword: true,
+      theme: 'system',
+      reducedMotion: false,
+      avatarUrl: null,
+      linkedProviders: [],
+    },
   }
   return {
     name: 'local-scenarios',

@@ -180,6 +180,46 @@ export function Failure({
       'An account with this email already exists.',
       'इस ईमेल से पहले से एक खाता मौजूद है।',
     ),
+    invalid_otp: t(
+      'Incorrect verification code. Check your email and try again.',
+      'सत्यापन कोड गलत है। अपना ईमेल जाँचें और फिर प्रयास करें।',
+    ),
+    challenge_expired: t(
+      'Verification code expired or already used. Request a new code.',
+      'सत्यापन कोड समाप्त हो गया है या उपयोग हो चुका है। नया कोड माँगें।',
+    ),
+    otp_max_attempts: t(
+      'Too many incorrect verification attempts. Start a new code request.',
+      'बहुत अधिक गलत प्रयास। कृपया नया कोड अनुरोध शुरू करें।',
+    ),
+    resend_cooldown: t(
+      'Please wait before requesting another verification code.',
+      'कृपया नया सत्यापन कोड माँगने से पहले थोड़ा रुकें।',
+    ),
+    email_unavailable: t(
+      'Email delivery is not configured on this server yet.',
+      'इस सर्वर पर ईमेल डिलीवरी अभी कॉन्फ़िगर नहीं है।',
+    ),
+    recent_auth_required: t(
+      'Confirm your current password (or sign in again) before changing security settings.',
+      'सुरक्षा सेटिंग्स बदलने से पहले अपना वर्तमान पासवर्ड पुष्टि करें या फिर साइन इन करें।',
+    ),
+    cannot_unlink_last_auth: t(
+      'Set a password or link another account before unlinking your only sign-in method.',
+      'अपना एकमात्र साइन-इन तरीका हटाने से पहले पासवर्ड सेट करें या कोई अन्य खाता जोड़ें।',
+    ),
+    current_password_required: t(
+      'Enter your current password to continue.',
+      'जारी रखने के लिए अपना वर्तमान पासवर्ड दर्ज करें।',
+    ),
+    same_password: t(
+      'Choose a new password that is different from your current password.',
+      'वर्तमान पासवर्ड से अलग एक नया पासवर्ड चुनें।',
+    ),
+    oauth_not_configured: t(
+      'This external sign-in provider is not configured yet.',
+      'यह बाहरी साइन-इन सेवा अभी कॉन्फ़िगर नहीं है।',
+    ),
     failed: t(
       'The request failed. Please try again.',
       'अनुरोध विफल रहा। फिर कोशिश करें।',

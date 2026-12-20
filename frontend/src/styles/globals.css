@@ -34,8 +34,16 @@
   --shadow-sm: 0 1px 2px rgb(15 21 53 / 4%);
   --shadow-control: 0 1px 3px rgb(15 21 53 / 6%), 0 1px 2px rgb(15 21 53 / 4%);
   --shadow-panel:
-    0 8px 28px -8px rgb(15 21 53 / 8%), 0 1px 3px rgb(15 21 53 / 4%);
-  --shadow-dialog: 0 24px 48px -12px rgb(15 21 53 / 22%);
+    0 12px 32px -10px rgb(15 21 53 / 10%), 0 1px 3px rgb(15 21 53 / 4%);
+  --shadow-dialog: 0 24px 54px -12px rgb(15 21 53 / 24%);
+  --glass-bg: rgb(255 255 255 / 78%);
+  --glass-bg-strong: rgb(255 255 255 / 90%);
+  --glass-border: rgb(255 255 255 / 74%);
+  --glass-highlight: rgb(255 255 255 / 88%);
+  --glass-blur: 18px;
+  --orb-1: rgb(99 102 241 / 16%);
+  --orb-2: rgb(14 165 233 / 13%);
+  --orb-3: rgb(16 185 129 / 11%);
   --focus-ring: 3px solid;
   --duration-fast: 150ms;
   --duration-normal: 240ms;
@@ -69,18 +77,92 @@
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 24%);
   --shadow-control: 0 1px 3px rgb(0 0 0 / 28%);
   --shadow-panel:
-    0 10px 30px -10px rgb(0 0 0 / 45%), 0 1px 3px rgb(0 0 0 / 25%);
-  --shadow-dialog: 0 24px 56px -12px rgb(0 0 0 / 65%);
+    0 12px 34px -10px rgb(0 0 0 / 48%), 0 1px 3px rgb(0 0 0 / 25%);
+  --shadow-dialog: 0 24px 56px -12px rgb(0 0 0 / 68%);
+  --glass-bg: rgb(17 24 44 / 76%);
+  --glass-bg-strong: rgb(21 29 52 / 90%);
+  --glass-border: rgb(148 163 216 / 20%);
+  --glass-highlight: rgb(255 255 255 / 12%);
+  --glass-blur: 20px;
+  --orb-1: rgb(99 102 241 / 20%);
+  --orb-2: rgb(56 189 248 / 13%);
+  --orb-3: rgb(52 211 153 / 10%);
 }
 
 body {
   font: var(--text-body) / 1.5 var(--font-body);
+  background: var(--canvas);
+  overflow-x: clip;
 }
 
 .app-root {
+  position: relative;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
+  isolation: isolate;
+}
+.app-root::before,
+.app-root::after {
+  content: '';
+  position: fixed;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: -1;
+  filter: blur(56px);
+  will-change: transform, opacity;
+  animation: glassOrbFloat 1.2s var(--ease-spring) 1 forwards;
+}
+.app-root::before {
+  width: min(52vw, 540px);
+  height: min(52vw, 540px);
+  top: -120px;
+  right: -80px;
+  background: radial-gradient(
+    circle at 35% 35%,
+    var(--orb-1),
+    var(--orb-2) 60%,
+    transparent 74%
+  );
+}
+.app-root::after {
+  width: min(46vw, 480px);
+  height: min(46vw, 480px);
+  bottom: -140px;
+  left: -90px;
+  background: radial-gradient(
+    circle at 60% 60%,
+    var(--orb-3),
+    var(--orb-1) 58%,
+    transparent 75%
+  );
+  animation-delay: -9s;
+}
+
+@keyframes glassOrbFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translate3d(-18px, 14px, 0) scale(1.06);
+    opacity: 1;
+  }
+}
+
+[data-motion='reduced'] *,
+[data-motion='reduced'] *::before,
+[data-motion='reduced'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-root::before,
+  .app-root::after {
+    animation: none;
+  }
 }
 html.workspace-locked .app-root {
   height: 100dvh;

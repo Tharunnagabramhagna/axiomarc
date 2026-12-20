@@ -91,6 +91,10 @@ export default function TeacherOverview({ account }: { account: Account }) {
         )}
         actions={
           <>
+            <Link to="/tutor" className="btn secondary">
+              <GraduationCap />
+              {t('AI Tutor', 'AI ट्यूटर')}
+            </Link>
             <button
               type="button"
               className="btn secondary"

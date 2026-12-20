@@ -20,6 +20,16 @@ export type ApiErrorCode =
   | 'conflict'
   | 'request_conflict'
   | 'duplicate'
+  | 'invalid_otp'
+  | 'challenge_expired'
+  | 'otp_max_attempts'
+  | 'resend_cooldown'
+  | 'email_unavailable'
+  | 'recent_auth_required'
+  | 'cannot_unlink_last_auth'
+  | 'current_password_required'
+  | 'same_password'
+  | 'oauth_not_configured'
   | 'failed'
 
 export class ApiError extends Error {
@@ -51,6 +61,18 @@ function mapErrorCode(
     return path.endsWith('/login') ? 'credentials' : 'expired'
   }
   if (serverCode === 'INVALID_CREDENTIALS') return 'credentials'
+  if (serverCode === 'INVALID_OTP') return 'invalid_otp'
+  if (serverCode === 'CHALLENGE_EXPIRED' || serverCode === 'CHALLENGE_INVALID')
+    return 'challenge_expired'
+  if (serverCode === 'OTP_MAX_ATTEMPTS') return 'otp_max_attempts'
+  if (serverCode === 'RESEND_COOLDOWN') return 'resend_cooldown'
+  if (serverCode === 'EMAIL_DELIVERY_UNAVAILABLE') return 'email_unavailable'
+  if (serverCode === 'RECENT_AUTH_REQUIRED') return 'recent_auth_required'
+  if (serverCode === 'CANNOT_UNLINK_LAST_AUTH') return 'cannot_unlink_last_auth'
+  if (serverCode === 'CURRENT_PASSWORD_REQUIRED')
+    return 'current_password_required'
+  if (serverCode === 'SAME_PASSWORD') return 'same_password'
+  if (serverCode === 'OAUTH_NOT_CONFIGURED') return 'oauth_not_configured'
   if (
     serverCode === 'VERSION_CONFLICT' ||
     serverCode === 'ATTEMPT_ALREADY_SUBMITTED'
@@ -84,7 +106,7 @@ export function randomId(): string {
 
 export async function request<T>(
   path: string,
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
   schema: ZodType<T>,
   body?: unknown,
   signal?: AbortSignal,

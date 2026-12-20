@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
-import { Link, useNavigate } from 'react-router'
+import { useQuery, useMutation } from '@tanstack/react-query'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
   AlertCircle,
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   EyeOff,
   GraduationCap,
   Info,
+  MailCheck,
   ShieldCheck,
   Users,
 } from 'lucide-react'
@@ -17,7 +18,15 @@ import steps from '../assets/steps.svg'
 import { useLocale } from '../i18n/locale'
 import { Failure } from '../components/shared/States'
 import { HomeLogo, Tools } from '../components/shared/Tools'
-import { login, register, type Account } from '../services/api/session'
+import {
+  getAuthProviders,
+  login,
+  register,
+  resendLoginTwoStep,
+  verifyLoginTwoStep,
+  type Account,
+  type TwoStepChallenge,
+} from '../services/api/session'
 import { fixtureMode } from '../services/api/http'
 import './auth.css'
 
@@ -240,20 +249,149 @@ function SignInForm({
   accept: (user: Account) => void
 }) {
   const { t } = useLocale()
+  const [params] = useSearchParams()
   const [visible, setVisible] = useState(false)
   const [validation, setValidation] = useState('')
+  const oauthErrParam = params.get('oauth_error')
+  const twoStepParam = params.get('two_step') === '1'
+  const maskedParam = params.get('masked') || ''
+
+  const [pending2fa, setPending2fa] = useState<TwoStepChallenge | null>(() =>
+    twoStepParam
+      ? {
+          requiresTwoStep: true,
+          maskedEmail: maskedParam || 'your email',
+          expiresInSeconds: 300,
+          resendCooldownSeconds: 60,
+        }
+      : null,
+  )
+  const [otpCode, setOtpCode] = useState('')
+
+  const providersQuery = useQuery({
+    queryKey: ['auth-providers'],
+    queryFn: ({ signal }) => getAuthProviders(signal),
+  })
+  const providers = providersQuery.data ?? {
+    google: false,
+    facebook: false,
+    emailDelivery: false,
+  }
+
   const auth = useMutation({
     mutationFn: (form: FormData) =>
       login(String(form.get('email')).trim(), String(form.get('password'))),
+    onSuccess: (outcome) => {
+      if ('requiresTwoStep' in outcome) {
+        setPending2fa(outcome)
+        setOtpCode('')
+        return
+      }
+      accept(outcome)
+    },
+    gcTime: 0,
+  })
+  const verifyOtp = useMutation({
+    mutationFn: () => verifyLoginTwoStep(otpCode),
     onSuccess: accept,
     gcTime: 0,
   })
+  const resendOtp = useMutation({
+    mutationFn: () => resendLoginTwoStep(),
+    onSuccess: (next) => setPending2fa(next),
+  })
+
   const heading =
     intent === 'teacher'
       ? t('Teacher sign in', 'शिक्षक साइन इन')
       : intent === 'student'
         ? t('Student sign in', 'छात्र साइन इन')
         : t('Sign in', 'साइन इन')
+
+  const oauthErrorMessage = oauthErrParam
+    ? oauthErrParam === 'oauth_link_required'
+      ? t(
+          'An account with this email already exists. Sign in with your password and link it in Settings.',
+          'इस ईमेल से पहले से एक खाता मौजूद है। पासवर्ड से साइन इन करें और सेटिंग्स में लिंक करें।',
+        )
+      : oauthErrParam === 'cancelled'
+        ? t('External sign-in was cancelled.', 'बाहरी साइन-इन रद्द किया गया।')
+        : t(
+            'External sign-in could not be completed. Try again or sign in with email.',
+            'बाहरी साइन-इन पूरा नहीं हो सका। पुनः प्रयास करें या ईमेल से साइन इन करें।',
+          )
+    : ''
+
+  if (pending2fa) {
+    return (
+      <div className="flow">
+        <div className="auth-intro">
+          <h1>{t('Two-step verification', 'दो-चरणीय सत्यापन')}</h1>
+          <p>
+            {t(
+              `Enter the 6-digit verification code sent to ${pending2fa.maskedEmail}.`,
+              `${pending2fa.maskedEmail} पर भेजा गया 6-अंकीय सत्यापन कोड दर्ज करें।`,
+            )}
+          </p>
+        </div>
+        <div className="notice">
+          <MailCheck />
+          <span>
+            {t(
+              'Codes expire quickly and never share them with anyone.',
+              'कोड कुछ ही मिनटों में समाप्त हो जाता है—इसे किसी के साथ साझा न करें।',
+            )}
+          </span>
+        </div>
+        <label htmlFor="login-otp-input">
+          {t('6-digit code', '6-अंकीय कोड')}
+        </label>
+        <input
+          id="login-otp-input"
+          inputMode="numeric"
+          maxLength={6}
+          autoComplete="one-time-code"
+          placeholder="000000"
+          value={otpCode}
+          onChange={(e) =>
+            setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+          }
+        />
+        <Failure error={verifyOtp.error || resendOtp.error} />
+        <button
+          type="button"
+          className="btn primary"
+          disabled={otpCode.length !== 6 || verifyOtp.isPending}
+          onClick={() => verifyOtp.mutate()}
+        >
+          {verifyOtp.isPending
+            ? t('Verifying…', 'सत्यापन हो रहा है…')
+            : t('Verify & sign in', 'सत्यापित करें और साइन इन करें')}
+          <ArrowRight />
+        </button>
+        <div className="row spread">
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={resendOtp.isPending}
+            onClick={() => resendOtp.mutate()}
+          >
+            {t('Resend code', 'कोड फिर भेजें')}
+          </button>
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={() => {
+              setPending2fa(null)
+              setOtpCode('')
+            }}
+          >
+            {t('Back to password sign in', 'पासवर्ड साइन-इन पर वापस जाएँ')}
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <form
@@ -287,6 +425,12 @@ function SignInForm({
           )}
         </p>
       </div>
+      {oauthErrorMessage && (
+        <div className="notice error" role="alert">
+          <AlertCircle />
+          <span>{oauthErrorMessage}</span>
+        </div>
+      )}
       {expired && (
         <div className="notice error" role="alert">
           <AlertCircle />
@@ -375,6 +519,29 @@ function SignInForm({
           : t('Sign in', 'साइन इन')}
         <ArrowRight />
       </button>
+      {(providers.google || providers.facebook) && (
+        <div className="flow" style={{ gap: '8px', paddingTop: '6px' }}>
+          <span className="text-sm muted" style={{ textAlign: 'center' }}>
+            {t('Or continue with', 'या इसके साथ जारी रखें')}
+          </span>
+          {providers.google && (
+            <a
+              className="btn secondary"
+              href={`/api/auth/oauth/google/start?role=${intent === 'teacher' ? 'teacher' : 'student'}`}
+            >
+              {t('Continue with Google', 'Google के साथ जारी रखें')}
+            </a>
+          )}
+          {providers.facebook && (
+            <a
+              className="btn secondary"
+              href={`/api/auth/oauth/facebook/start?role=${intent === 'teacher' ? 'teacher' : 'student'}`}
+            >
+              {t('Continue with Facebook', 'Facebook के साथ जारी रखें')}
+            </a>
+          )}
+        </div>
+      )}
     </form>
   )
 }

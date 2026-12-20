@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, useLocation } from 'react-router'
 import {
+  Activity,
   BookOpen,
   ChartColumn,
   GraduationCap,
@@ -13,6 +14,8 @@ import {
   PanelLeftOpen,
   PenLine,
   Plus,
+  Settings,
+  Sparkles,
   UserRound,
   Users,
   X,
@@ -64,7 +67,6 @@ export function Shell({
   const privateHistory = useQuery({
     queryKey: ['history', false],
     queryFn: ({ signal }) => study.history(false, signal),
-    enabled: student,
   })
   const classHistory = useQuery({
     queryKey: ['history', true],
@@ -116,9 +118,16 @@ export function Shell({
         { to: '/practice', icon: PenLine, label: t('Practice', 'अभ्यास') },
         { to: '/classes', icon: Users, label: t('Classes', 'कक्षाएँ') },
         { to: '/history', icon: History, label: t('History', 'इतिहास') },
+        { to: '/profile', icon: Settings, label: t('Settings', 'सेटिंग्स') },
       ]
     : [
         { to: '/teacher', icon: LayoutGrid, label: t('Overview', 'होम') },
+        { to: '/tutor', icon: Sparkles, label: t('AI Tutor', 'AI ट्यूटर') },
+        {
+          to: '/teacher/analytics',
+          icon: Activity,
+          label: t('My Analytics', 'मेरा विश्लेषण'),
+        },
         { to: '/classes', icon: Users, label: t('Classes', 'कक्षाएँ') },
         {
           to: '/assignments',
@@ -126,6 +135,7 @@ export function Shell({
           label: t('Assignments', 'असाइनमेंट'),
         },
         { to: '/insights', icon: ChartColumn, label: t('Insights', 'विश्लेषण') },
+        { to: '/profile', icon: Settings, label: t('Settings', 'सेटिंग्स') },
       ]
 
   const recentPrivate = (privateHistory.data ?? []).slice(0, 5)
@@ -240,6 +250,31 @@ export function Shell({
             </div>
           )}
 
+          {showExpanded && !student && recentPrivate.length > 0 && (
+            <div className="sidebar-group">
+              <span className="sidebar-label">
+                {t('Personal AI Tutor', 'निजी AI ट्यूटर')}
+              </span>
+              {recentPrivate.map((row) => {
+                const isCurrent = activeResume === row.id
+                return (
+                  <Link
+                    key={row.id}
+                    to={'/tutor?resume=' + encodeURIComponent(row.id)}
+                    onClick={closeMobile}
+                    aria-current={isCurrent ? 'page' : undefined}
+                    className={'sidebar-recent' + (isCurrent ? ' active' : '')}
+                  >
+                    <span className="sidebar-recent-title">{row.problem}</span>
+                    <span className="sidebar-recent-meta">
+                      {isCurrent ? t('Open', 'खुला') : t('Resume', 'खोलें')}
+                    </span>
+                  </Link>
+                )
+              })}
+            </div>
+          )}
+
           {showExpanded && !student && teacherRooms.length > 0 && (
             <div className="sidebar-group">
               <span className="sidebar-label">{t('Classes', 'कक्षाएँ')}</span>
@@ -279,7 +314,15 @@ export function Shell({
             }
           >
             <span className="user-avatar" aria-hidden="true">
-              <UserRound />
+              {account.avatarUrl ? (
+                <img
+                  src={account.avatarUrl}
+                  alt=""
+                  className="user-avatar-img"
+                />
+              ) : (
+                <UserRound />
+              )}
             </span>
             {showExpanded && (
               <span className="sidebar-user-meta">
@@ -364,7 +407,15 @@ export function Shell({
               to="/profile"
               aria-label={t('Profile', 'प्रोफ़ाइल')}
             >
-              <UserRound />
+              {account.avatarUrl ? (
+                <img
+                  src={account.avatarUrl}
+                  alt=""
+                  className="user-avatar-img"
+                />
+              ) : (
+                <UserRound />
+              )}
             </NavLink>
           </div>
         </header>

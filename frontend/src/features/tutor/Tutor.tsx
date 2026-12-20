@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
 import {
   ArrowDown,
+  Bot,
   Calculator,
   Camera,
   Check,
@@ -11,6 +12,7 @@ import {
   Info,
   LoaderCircle,
   LockKeyhole,
+  MessageSquare,
   PenLine,
   Plus,
   Save,
@@ -30,6 +32,7 @@ import {
   type Work,
   type Feedback,
 } from '../../services/api/study'
+import { chatApi, type ChatMessage } from '../../services/api/chat'
 import { Photo } from './Photo'
 import { Lines } from './Lines'
 import './tutor.css'
@@ -74,6 +77,7 @@ export default function Tutor({ account }: { account?: Account }) {
       key={params.toString()}
       initial={record.data}
       accountName={account?.name}
+      accountRole={account?.role}
     />
   )
 }
@@ -99,9 +103,11 @@ function autoResize(el: HTMLTextAreaElement | null) {
 function Editor({
   initial,
   accountName,
+  accountRole,
 }: {
   initial: Attempt | undefined
   accountName: string | undefined
+  accountRole: 'student' | 'teacher' | undefined
 }) {
   const { t, lang } = useLocale()
   const cache = useQueryClient()
@@ -121,6 +127,12 @@ function Editor({
   const [symbolsToggled, setSymbolsToggled] = useState<boolean | null>(null)
   const [attachSignal, setAttachSignal] = useState(0)
   const [scrolledUp, setScrolledUp] = useState(false)
+  const [chatMode, setChatMode] = useState(false)
+  const [chatDraft, setChatDraft] = useState('')
+  const [chatPending, setChatPending] = useState(false)
+  const [chatError, setChatError] = useState<unknown>()
+  const [conversationId, setConversationId] = useState<string | null>(null)
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
 
   const recentPrivate = useQuery({
     queryKey: ['history', false],
@@ -160,7 +172,9 @@ function Editor({
     !hasDraftLines &&
     !saved &&
     !work.task &&
-    !busy
+    !busy &&
+    chatMessages.length === 0 &&
+    !chatPending
 
   const firstName = accountName?.trim().split(/\s+/)[0] ?? ''
   const latestSaved = (recentPrivate.data ?? [])[0]
@@ -268,6 +282,34 @@ function Editor({
         input.setSelectionRange(pos, pos)
       }
     })
+  }
+
+  async function sendTutorChat(explicitMessage?: string) {
+    const text = (explicitMessage ?? chatDraft).trim()
+    if (!text || chatPending) return
+    setChatError(undefined)
+    setChatPending(true)
+    if (!explicitMessage) setChatDraft('')
+    try {
+      const turn = await chatApi.sendMessage({
+        conversationId,
+        attemptId: saved ? id : null,
+        message: text,
+        ...(work.problem.trim() ? { problemText: work.problem.trim() } : {}),
+        workingLines: work.lines.map((l) => l.trim()).filter(Boolean),
+        answerLocked: feedback ? feedback.answerLocked : true,
+        language: lang,
+        mode: work.task ? 'assignment' : 'private',
+      })
+      setConversationId(turn.conversationId)
+      setChatMessages(turn.messages)
+      requestAnimationFrame(() => scrollToLatest())
+    } catch (err) {
+      setChatError(err)
+      if (!explicitMessage) setChatDraft(text)
+    } finally {
+      setChatPending(false)
+    }
   }
 
   function appendStepFromComposer(rawValue?: string) {
@@ -585,6 +627,31 @@ function Editor({
                 <button
                   type="button"
                   className="starter-chip"
+                  disabled={!!busy || chatPending}
+                  onClick={() => {
+                    setChatMode(true)
+                    void sendTutorChat(
+                      t('What is a natural number?', 'प्राकृतिक संख्या क्या है?'),
+                    )
+                  }}
+                >
+                  <MessageSquare />
+                  <div>
+                    <strong>
+                      {t('Ask a math concept', 'गणितीय अवधारणा पूछें')}
+                    </strong>
+                    <span>
+                      {t(
+                        'e.g. What is a natural number?',
+                        'उदा. प्राकृतिक संख्या क्या है?',
+                      )}
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  className="starter-chip"
                   disabled={!!busy}
                   onClick={() => setAttachSignal((s) => s + 1)}
                 >
@@ -634,7 +701,12 @@ function Editor({
 
               {latestSaved && (
                 <Link
-                  to={'/practice?resume=' + encodeURIComponent(latestSaved.id)}
+                  to={
+                    (accountRole === 'teacher'
+                      ? '/tutor?resume='
+                      : '/practice?resume=') +
+                    encodeURIComponent(latestSaved.id)
+                  }
                   className="welcome-resume-pill"
                 >
                   <CornerDownLeft />
@@ -857,6 +929,60 @@ function Editor({
                   )}
                 </article>
               )}
+
+              {chatMessages.map((msg) => {
+                const isUser = msg.role === 'user'
+                const struct = (msg.structured ?? {}) as {
+                  usedSympy?: boolean
+                  reasoningSource?: string
+                }
+                return (
+                  <article
+                    key={msg.id}
+                    className={
+                      'ai-chat-card ' + (isUser ? 'user' : 'assistant')
+                    }
+                  >
+                    <div className="ai-chat-meta">
+                      <strong>
+                        {isUser ? (
+                          firstName || t('You', 'आप')
+                        ) : (
+                          <>
+                            <Bot
+                              style={{
+                                display: 'inline',
+                                width: '14px',
+                                height: '14px',
+                                marginRight: '4px',
+                                verticalAlign: 'text-bottom',
+                              }}
+                            />
+                            {t('AxiomArc AI Tutor', 'AxiomArc AI ट्यूटर')}
+                          </>
+                        )}
+                      </strong>
+                      {msg.intent && (
+                        <span className="intent-pill">
+                          {msg.intent.replaceAll('_', ' ')}
+                        </span>
+                      )}
+                      {!isUser && struct.usedSympy === true && (
+                        <span className="status-pill saved">SymPy</span>
+                      )}
+                    </div>
+                    <p style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</p>
+                  </article>
+                )
+              })}
+
+              {chatPending && (
+                <p className="loading-inline row text-sm muted" role="status">
+                  <LoaderCircle className="spin" />
+                  {t('AI Tutor is thinking…', 'AI ट्यूटर उत्तर तैयार कर रहा है…')}
+                </p>
+              )}
+              <Failure error={chatError} />
             </div>
           )}
         </div>
@@ -879,7 +1005,85 @@ function Editor({
           <div className="tutor-composer-inner">
             {symbolBar}
 
-            {editing ? (
+            <div className="composer-mode-bar">
+              <div className="row" style={{ gap: '6px' }}>
+                <button
+                  type="button"
+                  className={
+                    'btn composer-mini-btn ' +
+                    (!chatMode ? 'secondary' : 'ghost')
+                  }
+                  aria-pressed={!chatMode}
+                  onClick={() => setChatMode(false)}
+                >
+                  <PenLine />
+                  {t('Steps & Verify', 'चरण और जाँच')}
+                </button>
+                <button
+                  type="button"
+                  className={
+                    'btn composer-mini-btn ' +
+                    (chatMode ? 'secondary' : 'ghost')
+                  }
+                  aria-pressed={chatMode}
+                  onClick={() => setChatMode(true)}
+                >
+                  <MessageSquare />
+                  {t('Ask AI Tutor', 'AI ट्यूटर से पूछें')}
+                </button>
+              </div>
+              {accountRole === 'teacher' && (
+                <span className="text-sm muted">
+                  {t(
+                    'Teacher private practice · Isolated from classroom insights',
+                    'शिक्षक निजी अभ्यास · कक्षा विश्लेषण से अलग',
+                  )}
+                </span>
+              )}
+            </div>
+
+            {chatMode ? (
+              <div className="composer-shell">
+                <div className="composer-input-row">
+                  <div className="composer-field-wrap">
+                    <textarea
+                      rows={1}
+                      className="composer-textarea"
+                      disabled={chatPending}
+                      aria-label={t(
+                        'Ask a math concept question or follow-up',
+                        'कोई गणितीय अवधारणा या अनुवर्ती प्रश्न पूछें',
+                      )}
+                      placeholder={t(
+                        'Ask a concept question (e.g. What is a natural number?), formula question, or follow-up…',
+                        'अवधारणा पूछें (जैसे प्राकृतिक संख्या क्या है?), सूत्र या अगला प्रश्न लिखें…',
+                      )}
+                      value={chatDraft}
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === 'Enter' &&
+                          !e.shiftKey &&
+                          !e.nativeEvent.isComposing
+                        ) {
+                          e.preventDefault()
+                          void sendTutorChat()
+                        }
+                      }}
+                      onChange={(e) => setChatDraft(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn primary composer-mini-btn"
+                    disabled={chatPending || !chatDraft.trim()}
+                    onClick={() => void sendTutorChat()}
+                  >
+                    <Send />
+                    {t('Ask AI', 'पूछें')}
+                  </button>
+                </div>
+              </div>
+            ) : editing ? (
               <div className="composer-shell">
                 <div className="composer-input-row">
                   <Photo

@@ -22,6 +22,13 @@
   overflow: hidden;
   transition: padding var(--duration-normal) var(--ease-out);
 }
+@supports (backdrop-filter: blur(1px)) {
+  .app-sidebar {
+    background: color-mix(in srgb, var(--glass-bg) 88%, var(--sidebar-bg));
+    backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  }
+}
 .app-shell.collapsed .app-sidebar {
   overflow: visible;
   align-items: center;
@@ -105,6 +112,10 @@
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 700;
+}
+[data-theme='dark'] .sidebar-link.active {
+  background: rgb(99 102 241 / 24%);
+  color: #c7d2fe;
 }
 .sidebar-link.active::before {
   content: '';
@@ -283,6 +294,13 @@
   padding-inline: clamp(16px, 3vw, 32px);
   background: var(--canvas);
   border-bottom: 1px solid var(--border);
+}
+@supports (backdrop-filter: blur(1px)) {
+  .app-topbar {
+    background: color-mix(in srgb, var(--glass-bg) 84%, var(--canvas));
+    backdrop-filter: blur(14px) saturate(160%);
+    -webkit-backdrop-filter: blur(14px) saturate(160%);
+  }
 }
 .topbar-left {
   display: flex;

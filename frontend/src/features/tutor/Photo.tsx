@@ -395,7 +395,10 @@ function Review({
           <p className="loading-inline row" role="status">
             <LoaderCircle className="spin" />
             <span>
-              {t('Extracting problem text…', 'फ़ोटो से पाठ पढ़ा जा रहा है…')}
+              {t(
+                'Analyzing image & structuring your steps…',
+                'फ़ोटो का विश्लेषण कर चरण व्यवस्थित किए जा रहे हैं…',
+              )}
             </span>
           </p>
         ) : (

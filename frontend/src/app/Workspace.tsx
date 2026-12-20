@@ -20,6 +20,8 @@ import {
   type Language,
 } from '../services/api/session'
 import { AuthScreen, type AuthIntent, type AuthMode } from './Auth'
+import { SettingsPage } from '../features/settings/SettingsPage'
+import { PersonalAnalyticsPage } from '../features/analytics/PersonalAnalyticsPage'
 
 const School = lazy(() => import('../features/classroom/School'))
 const TeacherOverview = lazy(
@@ -79,12 +81,13 @@ function notifySessionChanged() {
 }
 
 function WorkspaceShell() {
-  const { t, choose } = useLocale()
+  const { t, choose, setThemeMode, setReducedMotion } = useLocale()
   const cache = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
   const [expired, setExpired] = useState(false)
   const lastIdentity = useRef<string | null>(null)
+  const syncedPrefUser = useRef<string | null>(null)
   const {
     data: user,
     isPending,
@@ -147,6 +150,18 @@ function WorkspaceShell() {
   useEffect(() => {
     if (user?.language) choose(user.language)
   }, [user?.language, choose])
+  useEffect(() => {
+    if (!user) {
+      syncedPrefUser.current = null
+      return
+    }
+    const uid = `${user.id}:${user.role}:${user.name}`
+    if (syncedPrefUser.current !== uid) {
+      syncedPrefUser.current = uid
+      if (user.theme && user.theme !== 'system') setThemeMode(user.theme)
+      if (user.reducedMotion) setReducedMotion(true)
+    }
+  }, [user, setThemeMode, setReducedMotion])
   const exit = useMutation({
     mutationFn: logout,
     onSuccess: () => {
@@ -215,23 +230,52 @@ function WorkspaceShell() {
   }
 
   const allowed = student
-    ? ['/student', '/practice', '/tutor', '/classes', '/history', '/profile']
-    : ['/teacher', '/classes', '/assignments', '/insights', '/profile']
+    ? [
+        '/student',
+        '/practice',
+        '/tutor',
+        '/classes',
+        '/history',
+        '/profile',
+        '/settings',
+      ]
+    : [
+        '/teacher',
+        '/tutor',
+        '/teacher/analytics',
+        '/classes',
+        '/assignments',
+        '/insights',
+        '/profile',
+        '/settings',
+      ]
   const home = student ? '/student' : '/teacher'
   const path = location.pathname
   if (!allowed.includes(path)) return <Navigate replace to={home} />
   const tutorRoute = path === '/practice' || path === '/tutor'
+  const settingsRoute = path === '/profile' || path === '/settings'
+  const linkedParam = new URLSearchParams(location.search).get('linked')
+  const oauthNotice = linkedParam
+    ? t(
+        `Connected your ${linkedParam === 'google' ? 'Google' : 'Facebook'} account.`,
+        `आपका ${linkedParam === 'google' ? 'Google' : 'Facebook'} खाता जुड़ गया है।`,
+      )
+    : null
 
   const titles: Record<string, string> = {
     '/student': t('Overview', 'होम'),
     '/teacher': t('Overview', 'होम'),
     '/practice': t('Tutor workspace', 'अभ्यास कार्यक्षेत्र'),
-    '/tutor': t('Tutor workspace', 'अभ्यास कार्यक्षेत्र'),
+    '/tutor': student
+      ? t('Tutor workspace', 'अभ्यास कार्यक्षेत्र')
+      : t('Personal AI Tutor', 'निजी AI ट्यूटर'),
+    '/teacher/analytics': t('Personal analytics', 'मेरा अभ्यास विश्लेषण'),
     '/classes': t('Classes', 'कक्षाएँ'),
     '/history': t('History', 'इतिहास'),
     '/assignments': t('Assignments', 'असाइनमेंट'),
     '/insights': t('Class insights', 'कक्षा विश्लेषण'),
     '/profile': t('Profile & settings', 'प्रोफ़ाइल और सेटिंग्स'),
+    '/settings': t('Profile & settings', 'प्रोफ़ाइल और सेटिंग्स'),
   }
 
   return (
@@ -252,21 +296,15 @@ function WorkspaceShell() {
       }}
       layout={tutorRoute ? 'conversation' : 'default'}
     >
-      {path === '/profile' ? (
-        <div className="flow" style={{ maxWidth: '600px' }}>
-          <PageHeader
-            eyebrow={student ? t('Student', 'छात्र') : t('Teacher', 'शिक्षक')}
-            title={user.name}
-            subtitle={t(
-              'Manage your preferred language and workspace settings.',
-              'अपनी पसंदीदा भाषा और कार्यक्षेत्र सेटिंग्स प्रबंधित करें।',
-            )}
-          />
-          <div className="panel flow">
-            <Preferences account={user} accept={accept} />
-            <Failure error={exit.error} />
-          </div>
-        </div>
+      {settingsRoute ? (
+        <SettingsPage
+          account={user}
+          accept={accept}
+          preferencesForm={<Preferences account={user} accept={accept} />}
+          oauthNotice={oauthNotice}
+        />
+      ) : path === '/teacher/analytics' ? (
+        <PersonalAnalyticsPage account={user} />
       ) : path === '/student' ? (
         <StudentOverview account={user} />
       ) : path === '/teacher' ? (
