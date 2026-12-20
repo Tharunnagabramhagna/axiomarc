@@ -27,7 +27,8 @@ from backend.schemas.tutor import (
 logger = logging.getLogger("axiomarc.tutor")
 
 _EXTRACTION_PROMPT = (
-    "You are a strict math OCR transcription engine. Transcribe ONLY what is visibly written "
+    "You are a strict mathematical image understanding and transcription assistant. "
+    "Transcribe ONLY what is visibly written "
     "in the image, preserving every handwritten line verbatim.\n"
     "Rules:\n"
     "1. Extract the original problem statement or starting equation into problemText.\n"

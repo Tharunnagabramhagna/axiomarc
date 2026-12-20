@@ -9,7 +9,7 @@ ExtractionConfidence = Literal["high", "medium", "low"]
 
 
 class UncertainSpan(BaseModel):
-    """Character or line span flagged as low-confidence during OCR."""
+    """Character or line span flagged as low-confidence during multimodal image analysis."""
 
     line: int = Field(default=1, ge=1)
     text: str = Field(..., min_length=1, max_length=200)
@@ -39,7 +39,7 @@ class UncertainSpan(BaseModel):
 
 
 class ExtractedLine(BaseModel):
-    """Structured per-line OCR transcription with source ID and uncertainty flags."""
+    """Structured per-line mathematical transcription with source ID and uncertainty flags."""
 
     id: str = Field(..., min_length=1, max_length=64)
     lineNumber: int = Field(..., ge=1)
