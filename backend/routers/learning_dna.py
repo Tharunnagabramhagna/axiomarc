@@ -29,6 +29,7 @@ from backend.schemas.learning_dna import (
     ReplayDetailResponse,
     TeachingModeItem,
 )
+from backend.services.exam_studio_service import get_active_exam_locked_problems
 from backend.services.graph_engine import evaluate_graph_request
 from backend.services.learning_dna_service import (
     build_learning_dna_dashboard,
@@ -66,7 +67,13 @@ def _resolve_active_locked_problems(
 
     if attempt_id:
         att = db.scalar(select(Attempt).where(Attempt.public_id == attempt_id))
-        if att is not None and att.student_id == owner_id:
+        if att is not None:
+            if att.student_id != owner_id:
+                raise AppError(
+                    code="FORBIDDEN",
+                    message="You do not have access to this attempt.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
             if att.answer_locked:
                 is_locked = True
                 pt = (att.confirmed_problem_text or att.extracted_problem_text or att.problem_text or "").strip()
@@ -78,13 +85,20 @@ def _resolve_active_locked_problems(
             select(Attempt)
             .where(Attempt.student_id == owner_id, Attempt.answer_locked.is_(True))
             .order_by(Attempt.updated_at.desc(), Attempt.id.desc())
-            .limit(5)
+            .limit(50)
         ).all()
     )
     for att in recent_locked:
         pt = (att.confirmed_problem_text or att.extracted_problem_text or att.problem_text or "").strip()
         if pt and pt not in locked_problems:
             locked_problems.append(pt)
+            is_locked = True
+
+    # Also lock ALL active protected exam session prompts so Graph Studio / Math Motion cannot leak exam answers!
+    exam_locked = get_active_exam_locked_problems(db, user_id=owner_id)
+    for ep in exam_locked:
+        if ep not in locked_problems:
+            locked_problems.append(ep)
             is_locked = True
 
     if active_problem and active_problem.strip() and is_locked:
@@ -241,10 +255,19 @@ async def build_motion(
         message="Too many step-animation requests. Please wait a moment.",
     )
     is_locked = True
+    owner_id = _actor_pk(user)
     if payload.attemptId:
         att = db.scalar(select(Attempt).where(Attempt.public_id == payload.attemptId))
-        if att is not None and att.student_id == _actor_pk(user):
+        if att is not None:
+            if att.student_id != owner_id:
+                raise AppError(
+                    code="FORBIDDEN",
+                    message="You do not have access to this attempt.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
             is_locked = bool(att.answer_locked)
+    if get_active_exam_locked_problems(db, user_id=owner_id):
+        is_locked = True
     return await asyncio.to_thread(
         build_math_motion,
         payload,

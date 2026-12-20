@@ -1,5 +1,6 @@
 
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
@@ -10,6 +11,7 @@ from sqlalchemy import (
     Index,
     Integer,
     LargeBinary,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -731,5 +733,441 @@ class MistakeDNARecord(Base):
         CheckConstraint(
             "status IN ('observed_once', 'recurring', 'improving', 'resolved')",
             name="ck_mistake_dna_status",
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 — Education & Examination Intelligence Shared Schema
+# ---------------------------------------------------------------------------
+
+
+class QuestionItem(Base):
+    """Versioned Question Vault item shared by Exam Studio, Adaptive Assignments, and Smart Marking."""
+
+    __tablename__ = "question_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    owner_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    class_id: Mapped[int | None] = mapped_column(
+        ForeignKey("classes.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    subject: Mapped[str] = mapped_column(String(32), nullable=False, default="maths", server_default="maths")
+    grade_level: Mapped[str] = mapped_column(String(32), nullable=False, default="Class 10", server_default="Class 10")
+    topic_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    concept_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    difficulty: Mapped[str] = mapped_column(String(24), nullable=False, default="standard", server_default="standard")
+    question_type: Mapped[str] = mapped_column(String(24), nullable=False, default="equation", server_default="equation")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft", server_default="draft", index=True)
+    source: Mapped[str] = mapped_column(String(24), nullable=False, default="manual", server_default="manual")
+    prompt_text: Mapped[str] = mapped_column(Text, nullable=False)
+    options_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    expected_answer: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    accepted_answers_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    domain_note: Mapped[str] = mapped_column(String(120), nullable=False, default="real", server_default="real")
+    solution_outline: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    max_marks: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False, default=Decimal("2.00"), server_default="2.00")
+    verification_status: Mapped[str] = mapped_column(String(24), nullable=False, default="needs_review", server_default="needs_review")
+    verification_note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    parent_question_id: Mapped[int | None] = mapped_column(
+        ForeignKey("question_items.id", ondelete="SET NULL"), nullable=True
+    )
+    rubric_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'approved', 'archived')",
+            name="ck_question_items_status",
+        ),
+        CheckConstraint(
+            "difficulty IN ('foundational', 'standard', 'challenge')",
+            name="ck_question_items_difficulty",
+        ),
+        CheckConstraint(
+            "question_type IN ('numerical', 'algebraic', 'equation', 'mcq', 'step_based', 'conceptual')",
+            name="ck_question_items_type",
+        ),
+        CheckConstraint(
+            "verification_status IN ('verified', 'needs_review', 'rejected', 'unsupported')",
+            name="ck_question_items_ver_status",
+        ),
+        Index("ix_question_items_owner_status_topic", "owner_id", "status", "topic_id"),
+    )
+
+
+class StudyPlan(Base):
+    """Personalized Study Navigator plan scoped privately to one user."""
+
+    __tablename__ = "study_plans"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    subject: Mapped[str] = mapped_column(String(32), nullable=False, default="maths", server_default="maths")
+    exam_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    daily_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60, server_default="60")
+    session_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=30, server_default="30")
+    preferred_days_json: Mapped[str] = mapped_column(Text, nullable=False, default="[0,1,2,3,4,5,6]", server_default="[0,1,2,3,4,5,6]")
+    difficulty_pref: Mapped[str] = mapped_column(String(24), nullable=False, default="standard", server_default="standard")
+    topics_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    goals_text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active", server_default="active")
+    uses_personalization: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    summary_note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    tasks: Mapped[list["StudyTask"]] = relationship(
+        back_populates="plan", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('active', 'completed', 'archived')",
+            name="ck_study_plans_status",
+        ),
+    )
+
+
+class StudyTask(Base):
+    """Daily deterministic Study Navigator task preserving completed history across regenerations."""
+
+    __tablename__ = "study_tasks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("study_plans.id", ondelete="CASCADE"), index=True)
+    scheduled_date: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
+    topic_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    concept_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    task_type: Mapped[str] = mapped_column(String(32), nullable=False, default="practice", server_default="practice")
+    duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=30, server_default="30")
+    practice_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending", server_default="pending")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    order_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    plan: Mapped["StudyPlan"] = relationship(back_populates="tasks")
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'completed', 'missed', 'rescheduled')",
+            name="ck_study_tasks_status",
+        ),
+    )
+
+
+class ExamDefinition(Base):
+    """Exam Studio definition (private practice, timed mock, or teacher-published class assessment)."""
+
+    __tablename__ = "exam_definitions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    class_id: Mapped[int | None] = mapped_column(
+        ForeignKey("classes.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    subject: Mapped[str] = mapped_column(String(32), nullable=False, default="maths", server_default="maths")
+    grade_level: Mapped[str] = mapped_column(String(32), nullable=False, default="Class 10", server_default="Class 10")
+    topics_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    difficulty: Mapped[str] = mapped_column(String(24), nullable=False, default="standard", server_default="standard")
+    mode: Mapped[str] = mapped_column(String(32), nullable=False, default="timed_mock", server_default="timed_mock")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ready", server_default="ready", index=True)
+    duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=30, server_default="30")
+    total_marks: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False, default=Decimal("0.00"), server_default="0.00")
+    hints_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    reveal_after_submit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    questions: Mapped[list["ExamQuestionSnapshot"]] = relationship(
+        back_populates="exam", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "mode IN ('practice', 'timed_mock', 'published_assessment')",
+            name="ck_exam_defs_mode",
+        ),
+        CheckConstraint(
+            "status IN ('draft', 'ready', 'published', 'archived')",
+            name="ck_exam_defs_status",
+        ),
+    )
+
+
+class ExamQuestionSnapshot(Base):
+    """Immutable snapshot of a question and its rubric captured when creating/publishing an exam."""
+
+    __tablename__ = "exam_question_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exam_definitions.id", ondelete="CASCADE"), index=True)
+    question_id: Mapped[int | None] = mapped_column(
+        ForeignKey("question_items.id", ondelete="SET NULL"), nullable=True
+    )
+    question_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    order_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    prompt_text: Mapped[str] = mapped_column(Text, nullable=False)
+    question_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    options_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    expected_answer: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    accepted_answers_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    rubric_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    topic_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    concept_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    difficulty: Mapped[str] = mapped_column(String(24), nullable=False, default="standard", server_default="standard")
+    max_marks: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False, default=Decimal("1.00"), server_default="1.00")
+    verification_status: Mapped[str] = mapped_column(String(24), nullable=False, default="verified", server_default="verified")
+
+    exam: Mapped["ExamDefinition"] = relationship(back_populates="questions")
+
+
+class ExamSession(Base):
+    """Server-timed examination session with atomic idempotent submission."""
+
+    __tablename__ = "exam_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exam_definitions.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="in_progress", server_default="in_progress", index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submit_request_id: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
+    total_score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    max_score: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False, default=Decimal("0.00"), server_default="0.00")
+    requires_manual_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    evaluation_summary_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+
+    responses: Mapped[list["ExamResponse"]] = relationship(
+        back_populates="session", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("exam_id", "user_id", "attempt_number", name="uq_exam_session_attempt"),
+        CheckConstraint(
+            "status IN ('in_progress', 'submitted', 'expired', 'evaluated', 'requires_review')",
+            name="ck_exam_sessions_status",
+        ),
+    )
+
+
+class ExamResponse(Base):
+    """Student answer and Smart Marking result for one immutable exam question snapshot."""
+
+    __tablename__ = "exam_responses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("exam_sessions.id", ondelete="CASCADE"), index=True)
+    snapshot_id: Mapped[int] = mapped_column(ForeignKey("exam_question_snapshots.id", ondelete="CASCADE"), index=True)
+    answer_text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    working_lines_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    suggested_score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    approved_score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    max_score: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False, default=Decimal("0.00"), server_default="0.00")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft", server_default="draft")
+    criterion_marks_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    feedback_text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    provenance: Mapped[str] = mapped_column(String(32), nullable=False, default="needs_clarification", server_default="needs_clarification")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    session: Mapped["ExamSession"] = relationship(back_populates="responses")
+
+    __table_args__ = (
+        UniqueConstraint("session_id", "snapshot_id", name="uq_exam_response_session_snap"),
+        CheckConstraint(
+            "status IN ('draft', 'evaluated', 'requires_review', 'adjusted')",
+            name="ck_exam_responses_status",
+        ),
+    )
+
+
+class MarkingAdjustment(Base):
+    """Auditable teacher mark adjustment record for Smart Marking."""
+
+    __tablename__ = "marking_adjustments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    response_id: Mapped[int] = mapped_column(ForeignKey("exam_responses.id", ondelete="CASCADE"), index=True)
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    previous_score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    adjusted_score: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    criterion_overrides_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class AnswerSheetSubmission(Base):
+    """Multi-page AnswerSheet AI evaluation submission (direct Gemini multimodal, no standalone OCR)."""
+
+    __tablename__ = "answer_sheet_submissions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    exam_session_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exam_sessions.id", ondelete="SET NULL"), nullable=True
+    )
+    class_id: Mapped[int | None] = mapped_column(
+        ForeignKey("classes.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="Handwritten Answer Sheet", server_default="Handwritten Answer Sheet")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="needs_review", server_default="needs_review")
+    total_suggested_score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    total_approved_score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    max_score: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False, default=Decimal("0.00"), server_default="0.00")
+    extraction_source: Mapped[str] = mapped_column(String(32), nullable=False, default="deterministic_fallback", server_default="deterministic_fallback")
+    flags_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    report_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    pages: Mapped[list["AnswerSheetPage"]] = relationship(
+        back_populates="submission", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'needs_review', 'evaluated', 'rejected')",
+            name="ck_answer_sheet_status",
+        ),
+    )
+
+
+class AnswerSheetPage(Base):
+    """Per-page immutable extraction + separately tracked correction history."""
+
+    __tablename__ = "answer_sheet_pages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    submission_id: Mapped[int] = mapped_column(ForeignKey("answer_sheet_submissions.id", ondelete="CASCADE"), index=True)
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    mime_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    width_px: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    height_px: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    extracted_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    corrected_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    flags_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    submission: Mapped["AnswerSheetSubmission"] = relationship(back_populates="pages")
+
+    __table_args__ = (
+        UniqueConstraint("submission_id", "page_number", name="uq_answer_sheet_page_num"),
+    )
+
+
+class CopilotDraft(Base):
+    """Teacher Copilot editable drafts (never auto-published)."""
+
+    __tablename__ = "copilot_drafts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    class_id: Mapped[int | None] = mapped_column(
+        ForeignKey("classes.id", ondelete="SET NULL"), nullable=True
+    )
+    draft_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    topic_id: Mapped[str] = mapped_column(String(64), nullable=False, default="quadratic", server_default="quadratic")
+    grade_level: Mapped[str] = mapped_column(String(32), nullable=False, default="Class 10", server_default="Class 10")
+    prompt_text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    content_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    provenance: Mapped[str] = mapped_column(String(32), nullable=False, default="deterministic_template", server_default="deterministic_template")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft", server_default="draft")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'approved', 'archived')",
+            name="ck_copilot_drafts_status",
+        ),
+    )
+
+
+class AdaptiveAssignment(Base):
+    """Teacher-published assignment allocating stable, fair, pool-backed variants across up to 1,000 students."""
+
+    __tablename__ = "adaptive_assignments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    class_id: Mapped[int] = mapped_column(ForeignKey("classes.id", ondelete="CASCADE"), index=True)
+    assignment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assignments.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    topic_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    learning_objective: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    difficulty_range: Mapped[str] = mapped_column(String(64), nullable=False, default="foundational..challenge", server_default="foundational..challenge")
+    total_marks: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False, default=Decimal("0.00"), server_default="0.00")
+    question_pool_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft", server_default="draft")
+    publish_request_id: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    allocations: Mapped[list["AdaptiveVariantAllocation"]] = relationship(
+        back_populates="adaptive_assignment", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'published', 'archived')",
+            name="ck_adaptive_assignments_status",
+        ),
+    )
+
+
+class AdaptiveVariantAllocation(Base):
+    """Stable per-student variant snapshot allocated deterministically on publish."""
+
+    __tablename__ = "adaptive_variant_allocations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    adaptive_assignment_id: Mapped[int] = mapped_column(
+        ForeignKey("adaptive_assignments.id", ondelete="CASCADE"), index=True
+    )
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    variant_tier: Mapped[str] = mapped_column(String(24), nullable=False, default="baseline", server_default="baseline")
+    question_snapshots_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    allocation_reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="assigned", server_default="assigned")
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    adaptive_assignment: Mapped["AdaptiveAssignment"] = relationship(back_populates="allocations")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "adaptive_assignment_id",
+            "student_id",
+            name="uq_adaptive_alloc_assignment_student",
+        ),
+        CheckConstraint(
+            "variant_tier IN ('baseline', 'reinforcement', 'standard', 'stretch')",
+            name="ck_adaptive_alloc_tier",
         ),
     )

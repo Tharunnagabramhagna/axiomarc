@@ -19,7 +19,7 @@ from backend.core.config import Settings, get_settings
 from backend.core.errors import register_exception_handlers
 from backend.core.logging import configure_logging, request_id_ctx
 from backend.dependencies import get_session_factory
-from backend.routers import attempts, auth, chat, classes, health, history, insights, learning_dna, tutor
+from backend.routers import attempts, auth, chat, classes, education, health, history, insights, learning_dna, tutor
 
 _MAX_EXTRACT_CONTENT_LENGTH = 11 * 1024 * 1024  # 10 MB image + multipart overhead
 _UNSAFE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -192,19 +192,21 @@ class _StreamingUploadLimitMiddleware:
         method = scope.get("method")
         is_extract = method == "POST" and path == "/api/tutor/extract"
         is_avatar = method in ("POST", "PUT") and path == "/api/me/avatar"
-        if scope["type"] != "http" or not (is_extract or is_avatar):
+        is_answer_sheet = method == "POST" and path == "/api/answer-sheets"
+        if scope["type"] != "http" or not (is_extract or is_avatar or is_answer_sheet):
             await self.app(scope, receive, send)
             return
 
+        effective_max = (26 * 1024 * 1024) if is_answer_sheet else self.max_bytes
         headers = _headers_dict(scope)
         raw_len = headers.get("content-length")
         if raw_len is not None:
-            if not raw_len.isdigit() or int(raw_len) > self.max_bytes:
+            if not raw_len.isdigit() or int(raw_len) > effective_max:
                 await _send_json_error(
                     send,
                     413,
                     "FILE_TOO_LARGE",
-                    "Uploaded image exceeds the 10 MB limit.",
+                    "Uploaded file exceeds the allowed size limit.",
                 )
                 return
 
@@ -216,7 +218,7 @@ class _StreamingUploadLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 seen_bytes += len(message.get("body", b""))
-                if seen_bytes > self.max_bytes:
+                if seen_bytes > effective_max:
                     raise _PayloadTooLargeError()
             return message
 
@@ -307,6 +309,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(tutor.router, prefix="/api")
     application.include_router(chat.router, prefix="/api")
     application.include_router(learning_dna.router, prefix="/api")
+    application.include_router(education.router, prefix="/api")
     application.include_router(attempts.router, prefix="/api")
     application.include_router(history.router, prefix="/api")
     application.include_router(insights.router, prefix="/api")

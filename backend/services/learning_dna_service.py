@@ -375,15 +375,34 @@ def _update_concept_mastery_incremental(
     is_success = outcome in ("complete_and_correct", "valid_so_far")
     is_error = outcome in ("first_incorrect_line", "incomplete_solution")
 
-    row.evidence_count += 1
+    # Prevent repeated checks of the exact same solved problem from artificially inflating mastery.
+    already_credited_success = False
+    if is_success and prob_sig:
+        prior_success_cnt = int(
+            db.scalar(
+                select(func.count(LearningEvent.id)).where(
+                    LearningEvent.user_id == user_id,
+                    LearningEvent.concept_id == concept_id,
+                    LearningEvent.problem_signature == prob_sig,
+                    LearningEvent.is_verified.is_(True),
+                    LearningEvent.outcome.in_(("complete_and_correct", "valid_so_far")),
+                )
+            )
+            or 0
+        )
+        # Note: current event may already be flushed in this transaction, so > 1 means duplicate problem credit.
+        already_credited_success = prior_success_cnt > 1
+
+    if not already_credited_success:
+        row.evidence_count += 1
     row.distinct_problems = max(row.distinct_problems, distinct_cnt)
-    if is_success:
+    if is_success and not already_credited_success:
         row.correct_count += 1
         row.recent_streak = (row.recent_streak + 1) if not hint_used else row.recent_streak
     elif is_error:
         row.incorrect_count += 1
         row.recent_streak = 0
-    if hint_used:
+    if hint_used and not already_credited_success:
         row.hint_assisted_count += 1
     row.last_difficulty = difficulty
     row.last_event_at = now
